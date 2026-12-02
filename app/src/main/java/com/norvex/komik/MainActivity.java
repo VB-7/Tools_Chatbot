@@ -1020,7 +1020,9 @@ public class MainActivity extends AppCompatActivity {
                             }
                             String ua = null;
                             try { ua = currentWebView().getSettings().getUserAgentString(); } catch (Exception ignored63) {}
-                            showDownloadConfirm(imgUrl, android.webkit.URLUtil.guessFileName(imgUrl, null, null), "", () -> DownloadCenter.enqueueToDrawer(this, imgUrl, ua, target,
+                            final File fTarget = target;
+                            final String fUa = ua;
+                            showDownloadConfirm(imgUrl, android.webkit.URLUtil.guessFileName(imgUrl, null, null), "", () -> DownloadCenter.enqueueToDrawer(this, imgUrl, fUa, fTarget,
                                     new DownloadCenter.Callback() {
                                         @Override public void onDone(File drawer) {
                                             runOnUiThread(() -> {
