@@ -27,7 +27,7 @@ public class DownloadService extends Service {
             Intent it = new Intent(ctx, DownloadService.class);
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(it);
             else ctx.startService(it);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored1) {}
     }
 
     @Override
@@ -37,7 +37,7 @@ public class DownloadService extends Service {
             if (Build.VERSION.SDK_INT >= 26) {
                 NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
                 NotificationChannel ch = new NotificationChannel(CH, "Unduhan latar", NotificationManager.IMPORTANCE_LOW);
-                try { nm.createNotificationChannel(ch); } catch (Exception ignored) {}
+                try { nm.createNotificationChannel(ch); } catch (Exception ignored2) {}
             }
             Notification.Builder b;
             if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(this, CH);
@@ -46,32 +46,32 @@ public class DownloadService extends Service {
              .setContentText("Menahan CPU + WiFi selama mengunduh")
              .setSmallIcon(android.R.drawable.stat_sys_download);
             startForeground(3101, b.build());
-        } catch (Exception ignored) {}
+        } catch (Exception ignored3) {}
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Komik:dl");
             wl.setReferenceCounted(false);
-            try { wl.acquire(12 * 3600 * 1000L); } catch (Exception ignored) { try { wl.acquire(); } catch (Exception ignored) {} }
-        } catch (Exception ignored) {}
+            try { wl.acquire(12 * 3600 * 1000L); } catch (Exception ignored4) { try { wl.acquire(); } catch (Exception ignored5) {} }
+        } catch (Exception ignored6) {}
         try {
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
             wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Komik:dl");
             wifi.setReferenceCounted(false);
-            try { wifi.acquire(); } catch (Exception ignored) {}
-        } catch (Exception ignored) {}
+            try { wifi.acquire(); } catch (Exception ignored7) {}
+        } catch (Exception ignored8) {}
         // pantau antrean: kosong 10 detik -> stopSelf
         new Thread(() -> {
             try {
                 int empty = 0;
                 while (true) {
-                    try { Thread.sleep(2000); } catch (Exception ignored) { break; }
+                    try { Thread.sleep(2000); } catch (Exception ignored9) { break; }
                     boolean busy = DownloadCenter.hasActive();
                     if (busy) empty = 0;
                     else if (++empty >= 5) break;
                 }
-            } catch (Exception ignored) {
+            } catch (Exception ignored10) {
             } finally {
-                try { stopSelf(); } catch (Exception ignored) {}
+                try { stopSelf(); } catch (Exception ignored11) {}
             }
         }).start();
     }
@@ -83,8 +83,8 @@ public class DownloadService extends Service {
 
     @Override
     public void onDestroy() {
-        try { if (wl != null && wl.isHeld()) wl.release(); } catch (Exception ignored) {}
-        try { if (wifi != null && wifi.isHeld()) wifi.release(); } catch (Exception ignored) {}
+        try { if (wl != null && wl.isHeld()) wl.release(); } catch (Exception ignored12) {}
+        try { if (wifi != null && wifi.isHeld()) wifi.release(); } catch (Exception ignored13) {}
         super.onDestroy();
     }
 

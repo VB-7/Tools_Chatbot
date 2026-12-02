@@ -97,7 +97,7 @@ public final class DownloadCenter {
         try {
             File nm = new File(d, ".nomedia");
             if (!nm.exists()) nm.createNewFile();
-        } catch (Exception ignored) {}
+        } catch (Exception ignored1) {}
         return d;
     }
 
@@ -135,7 +135,7 @@ public final class DownloadCenter {
             try {
                 String cookie = CookieManager.getInstance().getCookie(u);
                 if (cookie != null) r.addRequestHeader("Cookie", cookie);
-            } catch (Exception ignored) {}
+            } catch (Exception ignored2) {}
             r.setAllowedOverMetered(true);
             r.setAllowedOverRoaming(true);
             long id = dm.enqueue(r);
@@ -174,7 +174,7 @@ public final class DownloadCenter {
             try {
                 String cookie = CookieManager.getInstance().getCookie(url);
                 if (cookie != null) r.addRequestHeader("Cookie", cookie);
-            } catch (Exception ignored) {}
+            } catch (Exception ignored3) {}
             long id = dm.enqueue(r);
             // bungkus pending khusus: tandai target drawer
             Pending p = new Pending();
@@ -218,8 +218,8 @@ public final class DownloadCenter {
             try {
                 File tag = new File(dst.getAbsolutePath() + ".target");
                 FileOutputStream fo = new FileOutputStream(tag);
-                try { fo.write(drawer.getCanonicalPath().getBytes("UTF-8")); } finally { try { fo.close(); } catch (Exception ignored) {} }
-            } catch (Exception ignored) {}
+                try { fo.write(drawer.getCanonicalPath().getBytes("UTF-8")); } finally { try { fo.close(); } catch (Exception ignored4) {} }
+            } catch (Exception ignored5) {}
         } catch (Exception e) {
             if (cb != null) cb.onError(String.valueOf(e.getMessage()));
         }
@@ -233,7 +233,7 @@ public final class DownloadCenter {
                 if (subs != null) for (File c : subs) deleteRecursive(c);
             }
             f.delete();
-        } catch (Exception ignored) {}
+        } catch (Exception ignored6) {}
     }
 
     /** Dipanggil dari BroadcastReceiver ACTION_DOWNLOAD_COMPLETE. True bila id milik kita. */
@@ -249,9 +249,9 @@ public final class DownloadCenter {
                 byte[] b = readAll(tag);
                 String tp = new String(b, "UTF-8").trim();
                 if (!tp.isEmpty()) targetDrawer = new File(tp);
-                try { tag.delete(); } catch (Exception ignored) {}
+                try { tag.delete(); } catch (Exception ignored7) {}
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored8) {}
         try {
             File f = p.tmpFile;
             if (!f.exists()) {
@@ -263,13 +263,13 @@ public final class DownloadCenter {
             if (low.endsWith(".torrent")) {
                 // file .torrent -> isi via engine, lalu hapus sumber
                 byte[] data = readAll(f);
-                try { f.delete(); } catch (Exception ignored) {}
+                try { f.delete(); } catch (Exception ignored9) {}
                 downloadTorrentContent(ctx, p.url, data, p.comicDir, p.cb);
                 return true;
             }
             if (low.endsWith(".zip")) {
                 File drawer = unzipToDrawer(f, p.comicDir);
-                try { f.delete(); } catch (Exception ignored) {}
+                try { f.delete(); } catch (Exception ignored10) {}
                 if (p.cb != null) p.cb.onDone(drawer);
                 return true;
             }
@@ -285,9 +285,9 @@ public final class DownloadCenter {
                             byte[] buf = new byte[32768];
                             int nn;
                             while ((nn = in.read(buf)) > 0) out.write(buf, 0, nn);
-                        } finally { try { out.close(); } catch (Exception ignored) {} }
-                    } finally { try { in.close(); } catch (Exception ignored) {} }
-                    try { f.delete(); } catch (Exception ignored) {}
+                        } finally { try { out.close(); } catch (Exception ignored11) {} }
+                    } finally { try { in.close(); } catch (Exception ignored12) {} }
+                    try { f.delete(); } catch (Exception ignored13) {}
                 }
                 if (p.cb != null) p.cb.onDone(targetDrawer);
                 return true;
@@ -297,7 +297,7 @@ public final class DownloadCenter {
             try {
                 Item it = findByDm(downloadId);
                 if (it != null) { it.status = "done"; if (it.total < 0) it.total = it.done; emit(); }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored14) {}
             if (p.cb != null) p.cb.onDone(drawer);
             return true;
         } catch (Exception e) {
@@ -318,7 +318,7 @@ public final class DownloadCenter {
             bit.done = 0;
             try {
                 bit.blobData = data.clone();
-            } catch (Exception ignored) { bit.blobData = data; }
+            } catch (Exception ignored15) { bit.blobData = data; }
             bit.comicPath = comicDir.getAbsolutePath();
             synchronized (items) { items.add(0, bit); if (items.size() > 30) items.remove(items.size() - 1); }
             emit();
@@ -327,10 +327,10 @@ public final class DownloadCenter {
             File tmp = new File(tmpDir(comicDir), name);
             tmp = uniqueFile(tmp.getParentFile(), tmp.getName());
             FileOutputStream out = new FileOutputStream(tmp);
-            try { out.write(data); } finally { try { out.close(); } catch (Exception ignored) {} }
+            try { out.write(data); } finally { try { out.close(); } catch (Exception ignored16) {} }
             if (name.toLowerCase(Locale.US).endsWith(".zip")) {
                 File drawer = unzipToDrawer(tmp, comicDir);
-                try { tmp.delete(); } catch (Exception ignored) {}
+                try { tmp.delete(); } catch (Exception ignored17) {}
                 if (cb != null) cb.onDone(drawer);
             } else {
                 File drawer = wrapSingleToDrawer(tmp, comicDir);
@@ -456,9 +456,9 @@ public final class DownloadCenter {
         java.util.Set<Observer> copy;
         synchronized (observers) { copy = new java.util.HashSet<>(observers); }
         if (h != null) {
-            h.post(() -> { for (Observer o : copy) { try { o.onChanged(); } catch (Exception ignored) {} } });
+            h.post(() -> { for (Observer o : copy) { try { o.onChanged(); } catch (Exception ignored18) {} } });
         } else {
-            for (Observer o : copy) { try { o.onChanged(); } catch (Exception ignored) {} }
+            for (Observer o : copy) { try { o.onChanged(); } catch (Exception ignored19) {} }
         }
     }
 
@@ -475,7 +475,7 @@ public final class DownloadCenter {
                 DownloadManager dm = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
                 boolean alive = true;
                 while (alive) {
-                    try { Thread.sleep(600); } catch (Exception ignored) { break; }
+                    try { Thread.sleep(600); } catch (Exception ignored20) { break; }
                     Item it = findByDm(dmId);
                     if (it == null) break;
                     if (!"running".equals(it.status)) {
@@ -513,10 +513,10 @@ public final class DownloadCenter {
                             } else {
                                 break;
                             }
-                        } finally { try { if (c != null) c.close(); } catch (Exception ignored) {} }
-                    } catch (Exception ignored) { break; }
+                        } finally { try { if (c != null) c.close(); } catch (Exception ignored21) {} }
+                    } catch (Exception ignored22) { break; }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored23) {}
         }).start();
     }
 
@@ -534,7 +534,7 @@ public final class DownloadCenter {
                 it.status = "paused";
                 emit();
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored24) {}
     }
 
     public static void resumeItem(Context ctx, Item it) {
@@ -553,7 +553,7 @@ public final class DownloadCenter {
                 it.status = "running";
                 emit();
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored25) {}
     }
 
     public static void cancelItem(Context ctx, Item it) {
@@ -570,11 +570,11 @@ public final class DownloadCenter {
                 try {
                     DownloadManager dm = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
                     dm.remove(it.dmId);
-                } catch (Exception ignored) {}
+                } catch (Exception ignored26) {}
                 it.status = "canceled";
                 emit();
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored27) {}
     }
 
     private static String notifChannel(Context ctx) {
@@ -583,9 +583,9 @@ public final class DownloadCenter {
                 android.app.NotificationManager nm = (android.app.NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
                 android.app.NotificationChannel ch = new android.app.NotificationChannel(
                         "komik_dl", "Unduhan", android.app.NotificationManager.IMPORTANCE_LOW);
-                try { nm.createNotificationChannel(ch); } catch (Exception ignored) {}
+                try { nm.createNotificationChannel(ch); } catch (Exception ignored28) {}
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored29) {}
         return "komik_dl";
     }
 
@@ -602,15 +602,15 @@ public final class DownloadCenter {
             if (pct >= 0) b.setProgress(100, pct, false);
             else b.setProgress(0, 0, true);
             android.app.NotificationManager nm = (android.app.NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-            try { nm.notify(("torrent:" + it.key).hashCode(), b.build()); } catch (Exception ignored) {}
-        } catch (Exception ignored) {}
+            try { nm.notify(("torrent:" + it.key).hashCode(), b.build()); } catch (Exception ignored30) {}
+        } catch (Exception ignored31) {}
     }
 
     private static void cancelTorrentNotif(Context ctx, Item it) {
         try {
             android.app.NotificationManager nm = (android.app.NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             nm.cancel(("torrent:" + it.key).hashCode());
-        } catch (Exception ignored) {}
+        } catch (Exception ignored32) {}
     }
 
     private static void doneTorrentNotif(Context ctx, Item it) {
@@ -624,8 +624,8 @@ public final class DownloadCenter {
              .setSmallIcon(android.R.drawable.stat_sys_download_done)
              .setProgress(0, 0, false);
             android.app.NotificationManager nm = (android.app.NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-            try { nm.notify(("torrent:" + it.key).hashCode(), b.build()); } catch (Exception ignored) {}
-        } catch (Exception ignored) {}
+            try { nm.notify(("torrent:" + it.key).hashCode(), b.build()); } catch (Exception ignored33) {}
+        } catch (Exception ignored34) {}
     }
 
     private static byte[] readAll(File f) throws Exception {
@@ -636,7 +636,7 @@ public final class DownloadCenter {
             int n;
             while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
             return bos.toByteArray();
-        } finally { try { in.close(); } catch (Exception ignored) {} }
+        } finally { try { in.close(); } catch (Exception ignored35) {} }
     }
 
     /** Aturan laci zip: ada folder di dalam -> ambil apa adanya; langsung file -> buatkan folder bernama zip. */
@@ -691,9 +691,9 @@ public final class DownloadCenter {
                             int r;
                             while ((r = in.read(buf)) > 0) bout.write(buf, 0, r);
                             bout.flush();
-                        } finally { try { bout.close(); } catch (Exception ignored) {} }
-                    } finally { try { fout.close(); } catch (Exception ignored) {} }
-                } finally { try { in.close(); } catch (Exception ignored) {} }
+                        } finally { try { bout.close(); } catch (Exception ignored36) {} }
+                    } finally { try { fout.close(); } catch (Exception ignored37) {} }
+                } finally { try { in.close(); } catch (Exception ignored38) {} }
                 if (firstTop == null && out.getParentFile() != null) {
                     // untuk kasus ber-folder, catat top folder pertama sebagai drawer
                     try {
@@ -701,7 +701,7 @@ public final class DownloadCenter {
                         int slash = rel.indexOf('/');
                         if (slash > 0) firstTop = new File(targetRoot, rel.substring(0, slash));
                         else if (hasFolder) firstTop = out.getParentFile();
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored39) {}
                 }
             }
             if (hasFolder) {
@@ -709,7 +709,7 @@ public final class DownloadCenter {
             }
             return targetRoot;
         } finally {
-            try { zf.close(); } catch (Exception ignored) {}
+            try { zf.close(); } catch (Exception ignored40) {}
         }
     }
 
@@ -729,9 +729,9 @@ public final class DownloadCenter {
                     byte[] buf = new byte[32768];
                     int n;
                     while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                } finally { try { out.close(); } catch (Exception ignored) {} }
-            } finally { try { in.close(); } catch (Exception ignored) {} }
-            try { tmpFile.delete(); } catch (Exception ignored) {}
+                } finally { try { out.close(); } catch (Exception ignored41) {} }
+            } finally { try { in.close(); } catch (Exception ignored42) {} }
+            try { tmpFile.delete(); } catch (Exception ignored43) {}
         }
         return drawer;
     }
@@ -759,7 +759,7 @@ public final class DownloadCenter {
                             @Override public void waitIfPaused() throws TorrentEngine.Cancelled {
                                 synchronized (ctl) {
                                     while (ctl.paused && !ctl.cancelled) {
-                                        try { ctl.wait(300); } catch (Exception ignored) {}
+                                        try { ctl.wait(300); } catch (Exception ignored44) {}
                                     }
                                 }
                                 if (ctl.cancelled) throw new TorrentEngine.Cancelled();
@@ -783,9 +783,9 @@ public final class DownloadCenter {
                     tit.status = "done";
                 emit();
                 doneTorrentNotif(ctx, tit);
-                try { synchronized (torrents) { torrents.remove(tkey); } } catch (Exception ignored) {}
+                try { synchronized (torrents) { torrents.remove(tkey); } } catch (Exception ignored45) {}
                 File d = drawer;
-                    try { ((android.app.Activity) ctx).runOnUiThread(() -> cb.onDone(d)); } catch (Exception ignored) {}
+                    try { ((android.app.Activity) ctx).runOnUiThread(() -> cb.onDone(d)); } catch (Exception ignored46) {}
                 }
             } catch (Exception e) {
                 tit.status = "canceled";
@@ -793,7 +793,7 @@ public final class DownloadCenter {
                 cancelTorrentNotif(ctx, tit);
                 if (cb != null) {
                     String msg = String.valueOf(e.getMessage());
-                    try { ((android.app.Activity) ctx).runOnUiThread(() -> cb.onError(msg)); } catch (Exception ignored) {}
+                    try { ((android.app.Activity) ctx).runOnUiThread(() -> cb.onError(msg)); } catch (Exception ignored47) {}
                 }
             }
         }).start();

@@ -113,7 +113,7 @@ public final class AdBlockUpdater {
                 bos.write(buf, 0, n);
             }
             return bos.toByteArray();
-        } finally { try { in.close(); } catch (Exception ignored) {} }
+        } finally { try { in.close(); } catch (Exception ignored1) {} }
     }
 
     /** Jalankan sekali di background saat app start. Silent total. */
@@ -140,16 +140,16 @@ public final class AdBlockUpdater {
                                 int n;
                                 while ((n = fin.read(buf)) > 0) bos.write(buf, 0, n);
                                 data = bos.toByteArray();
-                            } finally { try { fin.close(); } catch (Exception ignored) {} }
-                        } catch (Exception ignored) { data = null; useCache = false; }
+                            } finally { try { fin.close(); } catch (Exception ignored2) {} }
+                        } catch (Exception ignored3) { data = null; useCache = false; }
                     }
                     if (!useCache) {
                         try {
                             data = fetch(url);
                             try {
                                 FileOutputStream fout = new FileOutputStream(cf);
-                                try { fout.write(data); } finally { try { fout.close(); } catch (Exception ignored) {} }
-                            } catch (Exception ignored) {}
+                                try { fout.write(data); } finally { try { fout.close(); } catch (Exception ignored4) {} }
+                            } catch (Exception ignored5) {}
                             // Expires dari isi file, fallback Harian
                             String txt = new String(data, "UTF-8");
                             String exp = "";
@@ -162,7 +162,7 @@ public final class AdBlockUpdater {
                             long ttl = exp.isEmpty() ? 24L * 3600 * 1000 : parseExpiresToMs(exp);
                             sp.edit().putLong(key, now + ttl).apply();
                             changed = true;
-                        } catch (Exception ignored) {
+                        } catch (Exception ignored6) {
                             // gagal -> pakai cache lama bila ada
                             if (cf.exists() && data == null) {
                                 try {
@@ -173,8 +173,8 @@ public final class AdBlockUpdater {
                                         int n;
                                         while ((n = fin.read(buf)) > 0) bos.write(buf, 0, n);
                                         data = bos.toByteArray();
-                                    } finally { try { fin.close(); } catch (Exception ignored) {} }
-                                } catch (Exception ignored) {}
+                                    } finally { try { fin.close(); } catch (Exception ignored7) {} }
+                                } catch (Exception ignored8) {}
                             }
                         }
                     }
@@ -188,12 +188,12 @@ public final class AdBlockUpdater {
                                 engine.addLine(line);
                             }
                         }
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored9) {}
                 }
-            } catch (Exception ignored) {
+            } catch (Exception ignored10) {
             } finally {
                 if (onDone != null) {
-                    try { onDone.run(); } catch (Exception ignored) {}
+                    try { onDone.run(); } catch (Exception ignored11) {}
                 }
             }
         }).start();

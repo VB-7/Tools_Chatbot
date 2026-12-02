@@ -49,7 +49,7 @@ public class ImageSliderDialog extends Dialog {
         try {
             start = ctx.getSharedPreferences("komik_pos", Context.MODE_PRIVATE).getInt(drawerKey, 0);
             if (start < 0 || start >= pages.size()) start = 0;
-        } catch (Exception ignored) {}
+        } catch (Exception ignored1) {}
         if (start > 0) pager.setCurrentItem(start, false);
         Runnable paint = () -> {
             int i = pager.getCurrentItem();
@@ -63,7 +63,7 @@ public class ImageSliderDialog extends Dialog {
                 try {
                     getContext().getSharedPreferences("komik_pos", Context.MODE_PRIVATE)
                             .edit().putInt(drawerKey, position).apply();
-                } catch (Exception ignored) {}
+                } catch (Exception ignored2) {}
             }
         });
         prev.setOnClickListener(v -> {
@@ -75,7 +75,7 @@ public class ImageSliderDialog extends Dialog {
             if (i + 1 < pages.size()) pager.setCurrentItem(i + 1, true);
         });
         close.setOnClickListener(v -> {
-            try { dismiss(); } catch (Exception ignored) {}
+            try { dismiss(); } catch (Exception ignored3) {}
         });
         paint.run();
     }
@@ -110,13 +110,13 @@ public class ImageSliderDialog extends Dialog {
                 bm = BitmapFactory.decodeFile(f.getAbsolutePath(), d);
             } catch (OutOfMemoryError e) {
                 d.inSampleSize = sample * 2;
-                try { bm = BitmapFactory.decodeFile(f.getAbsolutePath(), d); } catch (Exception ignored) {}
+                try { bm = BitmapFactory.decodeFile(f.getAbsolutePath(), d); } catch (Exception ignored4) {}
             }
             h.image.setImageBitmap(bm);
             h.image.resetZoom();
             // Tepat: slider = geser vertikal. Tap bukan navigasi (jangan pindah halaman).
             h.image.setOnClickListener(v -> {
-                try { v.performClick(); } catch (Exception ignored) {}
+                try { v.performClick(); } catch (Exception ignored5) {}
             });
         }
 

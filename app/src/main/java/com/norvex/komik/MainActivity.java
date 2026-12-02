@@ -128,10 +128,10 @@ public class MainActivity extends AppCompatActivity {
 
         ensureComicDir();
         adBlock.addDefaults();
-        try { loadCustomLists(); } catch (Exception ignored) {}
+        try { loadCustomLists(); } catch (Exception ignored1) {}
         try {
             AdBlockUpdater.refreshInBackground(getApplicationContext(), adBlock, null);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored2) {}
         galleryDirStack.add(comicDir());
 
         makeWebView(START_URL);
@@ -142,7 +142,7 @@ public class MainActivity extends AppCompatActivity {
             else showBrowser();
         });
         toggleBtn.setOnLongClickListener(v -> {
-            try { showDownloadsSheet(); } catch (Exception ignored) {}
+            try { showDownloadsSheet(); } catch (Exception ignored3) {}
             return true;
         });
         galleryList.setOnItemClickListener((p, view, pos, id) -> {
@@ -193,7 +193,7 @@ public class MainActivity extends AppCompatActivity {
                         refreshGalleryButton();
                         if (inGallery) loadGallery();
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception ignored4) {}
             }
         };
         try {
@@ -205,7 +205,7 @@ public class MainActivity extends AppCompatActivity {
                 registerReceiver(downloadReceiver,
                         new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE));
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored5) {}
     }
 
     private File comicDir() {
@@ -218,7 +218,7 @@ public class MainActivity extends AppCompatActivity {
             if (!d.exists()) d.mkdirs();
             File nomedia = new File(d, ".nomedia");
             if (!nomedia.exists()) nomedia.createNewFile();
-        } catch (Exception ignored) {}
+        } catch (Exception ignored6) {}
     }
 
     // ---- Browser stack ----
@@ -258,14 +258,14 @@ public class MainActivity extends AppCompatActivity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String u = request.getUrl().toString();
                 boolean mainFrame = true;
-                try { mainFrame = request.isForMainFrame(); } catch (Exception ignored) {}
+                try { mainFrame = request.isForMainFrame(); } catch (Exception ignored7) {}
                 if (isBlocked(u, pageHostOf(view))) return true; // blockedTap: tetap di url sekarang
                 if (mainFrame && !isTrustedUrl(u)) {
                     // asing + lolos pencegat -> anggap iklan: dialog bawah, stay dulu
                     final WebView fv = view;
                     final String fu = u;
                     showUnknownUrlSheet(fu, pageHostOf(view), () -> {
-                        try { fv.loadUrl(fu); } catch (Exception ignored) {}
+                        try { fv.loadUrl(fu); } catch (Exception ignored8) {}
                     });
                     return true;
                 }
@@ -294,7 +294,7 @@ public class MainActivity extends AppCompatActivity {
                     if (view == currentWebView() && !inGallery) {
                         progressBar.setVisibility(View.VISIBLE);
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception ignored9) {}
             }
 
             @Override
@@ -304,7 +304,7 @@ public class MainActivity extends AppCompatActivity {
                     if (view == currentWebView() && !inGallery) {
                         progressBar.setVisibility(View.GONE);
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception ignored10) {}
                 injectCosmetic(view);
             }
         });
@@ -312,7 +312,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onShowCustomView(View view, CustomViewCallback callback) {
                 if (customView != null) {
-                    try { callback.onCustomViewHidden(); } catch (Exception ignored) {}
+                    try { callback.onCustomViewHidden(); } catch (Exception ignored11) {}
                     return;
                 }
                 customView = view;
@@ -327,11 +327,11 @@ public class MainActivity extends AppCompatActivity {
                 if (customView == null) return;
                 try {
                     fullscreenContainer.removeView(customView);
-                } catch (Exception ignored) {}
+                } catch (Exception ignored12) {}
                 fullscreenContainer.setVisibility(View.GONE);
                 customView = null;
                 if (customCallback != null) {
-                    try { customCallback.onCustomViewHidden(); } catch (Exception ignored) {}
+                    try { customCallback.onCustomViewHidden(); } catch (Exception ignored13) {}
                     customCallback = null;
                 }
             }
@@ -388,17 +388,17 @@ public class MainActivity extends AppCompatActivity {
                         public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
                             String u = request.getUrl().toString();
                             if (isBlocked(u, pageHostOf(view))) {
-                                try { v.destroy(); } catch (Exception ignored) {}
+                                try { v.destroy(); } catch (Exception ignored14) {}
                                 return true; // iklan diabaikan
                             }
                             if (!isTrustedUrl(u)) {
                                 final String fu = u;
-                                try { v.destroy(); } catch (Exception ignored) {}
+                                try { v.destroy(); } catch (Exception ignored15) {}
                                 showUnknownUrlSheet(fu, pageHostOf(view), () -> makeWebView(fu));
                                 return true;
                             }
                             // bukan iklan: pindahkan ke stack utama sebagai webview baru
-                            try { temp.destroy(); } catch (Exception ignored) {}
+                            try { temp.destroy(); } catch (Exception ignored16) {}
                             makeWebView(u);
                             return true;
                         }
@@ -407,8 +407,8 @@ public class MainActivity extends AppCompatActivity {
                         public void onPageStarted(WebView v, String url, android.graphics.Bitmap favicon) {
                             super.onPageStarted(v, url, favicon);
                             if (url != null && isBlocked(url, pageHostOf(view))) {
-                                try { v.stopLoading(); } catch (Exception ignored) {}
-                                try { v.destroy(); } catch (Exception ignored) {}
+                                try { v.stopLoading(); } catch (Exception ignored17) {}
+                                try { v.destroy(); } catch (Exception ignored18) {}
                             }
                         }
                     });
@@ -428,8 +428,8 @@ public class MainActivity extends AppCompatActivity {
                 try {
                     int idx = webStack.indexOf(window);
                     if (idx >= 0) {
-                        try { webContainer.removeView(window); } catch (Exception ignored) {}
-                        try { window.destroy(); } catch (Exception ignored) {}
+                        try { webContainer.removeView(window); } catch (Exception ignored19) {}
+                        try { window.destroy(); } catch (Exception ignored20) {}
                         webStack.remove(idx);
                         if (currentWebIdx >= webStack.size()) currentWebIdx = webStack.size() - 1;
                         if (currentWebIdx < 0 && !webStack.isEmpty()) currentWebIdx = 0;
@@ -440,7 +440,7 @@ public class MainActivity extends AppCompatActivity {
                         }
                         return;
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception ignored21) {}
                 // bukan dari stack kita: abaikan diam
             }
 
@@ -463,7 +463,7 @@ public class MainActivity extends AppCompatActivity {
                 try {
                     String fn0 = android.webkit.URLUtil.guessFileName(url, contentDisposition, mime);
                     showDownloadConfirm(url, fn0, mime, () -> startDownloadAfterConfirm(url, userAgent, contentDisposition, mime));
-                } catch (Exception ignored) {}
+                } catch (Exception ignored22) {}
             }
 
             private void startDownloadAfterConfirm(String url, String userAgent, String contentDisposition, String mime) {
@@ -473,7 +473,7 @@ public class MainActivity extends AppCompatActivity {
                         String js = "(function(){try{var u=" + JSONObject_quote(url) + ";fetch(u).then(r=>r.blob()).then(b=>{var fr=new FileReader();fr.onload=function(){try{var b64=(fr.result||'').toString().split(',')[1]||'';KomikBlob.onBlob(b64);}catch(e){}};fr.readAsDataURL(b);}).catch(e=>{});}catch(e){}} )();";
                         try {
                             webView.evaluateJavascript(js, null);
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored23) {}
                         // fallback nama: pakai guess, mime
                         pendingBlobMime = mime;
                         pendingBlobDisposition = contentDisposition;
@@ -487,7 +487,7 @@ public class MainActivity extends AppCompatActivity {
                                 }
                                 @Override public void onError(String msg) {}
                             });
-                } catch (Exception ignored) {}
+                } catch (Exception ignored24) {}
             }
         });
         webView.setOnLongClickListener(v -> {
@@ -505,7 +505,7 @@ public class MainActivity extends AppCompatActivity {
                     showLinkManage(extra);
                     return true;
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored25) {}
             return false;
         });
         try {
@@ -525,10 +525,10 @@ public class MainActivity extends AppCompatActivity {
                                     }
                                     @Override public void onError(String msg) {}
                                 });
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored26) {}
                 }
             }, "KomikBlob");
-        } catch (Exception ignored) {}
+        } catch (Exception ignored27) {}
         return webView;
     }
 
@@ -548,7 +548,7 @@ public class MainActivity extends AppCompatActivity {
         try {
             if (!inGallery) toggleBtn.setEnabled(hasDrawers());
             else toggleBtn.setEnabled(true);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored28) {}
     }
 
     private void showGallery() {
@@ -599,10 +599,10 @@ public class MainActivity extends AppCompatActivity {
                     names.add(f.getName());
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored29) {}
         ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, names);
         galleryList.setAdapter(ad);
-        try { galleryList.setSelection(galleryScroll); } catch (Exception ignored) {}
+        try { galleryList.setSelection(galleryScroll); } catch (Exception ignored30) {}
     }
 
     private List<File> listImages(File dir) {
@@ -620,7 +620,7 @@ public class MainActivity extends AppCompatActivity {
                 String ext = n.substring(dot + 1).toLowerCase(java.util.Locale.US);
                 if (IMAGE_EXT.contains(ext)) out.add(f);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored31) {}
         return out;
     }
 
@@ -628,7 +628,7 @@ public class MainActivity extends AppCompatActivity {
         try {
             ImageSliderDialog d = new ImageSliderDialog(this, title, dir.getAbsolutePath(), imgs);
             showSheet(d);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored32) {}
     }
 
     private void showDrawerManage(File target) {
@@ -662,7 +662,7 @@ public class MainActivity extends AppCompatActivity {
                                                 target.renameTo(nt);
                                                 loadGallery();
                                                 refreshGalleryButton();
-                                            } catch (Exception ignored) {}
+                                            } catch (Exception ignored33) {}
                                         })
                                         .setNegativeButton("Batal", null)
                                         .create();
@@ -676,7 +676,7 @@ public class MainActivity extends AppCompatActivity {
                                                 deleteRecursive(target);
                                                 loadGallery();
                                                 refreshGalleryButton();
-                                            } catch (Exception ignored) {}
+                                            } catch (Exception ignored34) {}
                                         })
                                         .setNegativeButton("Batal", null)
                                         .create();
@@ -689,11 +689,11 @@ public class MainActivity extends AppCompatActivity {
                                         .create();
                                 showSheet(id);
                             }
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored35) {}
                     })
                     .create();
             showSheet(dlg);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored36) {}
     }
 
     private static void deleteRecursive(File f) {
@@ -704,7 +704,7 @@ public class MainActivity extends AppCompatActivity {
                 if (subs != null) for (File c : subs) deleteRecursive(c);
             }
             f.delete();
-        } catch (Exception ignored) {}
+        } catch (Exception ignored37) {}
     }
 
     // ---- AdBlock helpers ----
@@ -742,7 +742,7 @@ public class MainActivity extends AppCompatActivity {
             }
             sb.append("];s.forEach(function(sel){try{document.querySelectorAll(sel).forEach(function(e){e.style.display='none';});}catch(_){}});}catch(_){}})();");
             view.evaluateJavascript(sb.toString(), null);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored38) {}
     }
 
     private void trackPopup(Dialog d) {
@@ -750,31 +750,31 @@ public class MainActivity extends AppCompatActivity {
         popupStack.push(d);
         try {
             d.setOnDismissListener(di -> popupStack.remove(d));
-        } catch (Exception ignored) {}
+        } catch (Exception ignored39) {}
     }
 
     /** Dipakai sheet/slider preview gallery (parity Tools_Sheet). */
     private void showSheet(Dialog d) {
         trackPopup(d);
-        try { d.show(); } catch (Exception ignored) {}
+        try { d.show(); } catch (Exception ignored40) {}
     }
 
     private boolean closeTopPopupIfShown() {
         if (customView != null) {
             try {
                 fullscreenContainer.removeView(customView);
-            } catch (Exception ignored) {}
+            } catch (Exception ignored41) {}
             fullscreenContainer.setVisibility(View.GONE);
             customView = null;
             if (customCallback != null) {
-                try { customCallback.onCustomViewHidden(); } catch (Exception ignored) {}
+                try { customCallback.onCustomViewHidden(); } catch (Exception ignored42) {}
                 customCallback = null;
             }
             return true;
         }
         if (fullscreenContainer.getVisibility() == View.VISIBLE
                 && fullscreenContainer.getChildCount() > 0) {
-            try { fullscreenContainer.removeAllViews(); } catch (Exception ignored) {}
+            try { fullscreenContainer.removeAllViews(); } catch (Exception ignored43) {}
             fullscreenContainer.setVisibility(View.GONE);
             return true;
         }
@@ -788,8 +788,8 @@ public class MainActivity extends AppCompatActivity {
                 } else {
                     popupStack.poll();
                 }
-            } catch (Exception ignored) {
-                try { popupStack.poll(); } catch (Exception ignored) {}
+            } catch (Exception ignored44) {
+                try { popupStack.poll(); } catch (Exception ignored45) {}
             }
         }
         return false;
@@ -801,14 +801,14 @@ public class MainActivity extends AppCompatActivity {
         try {
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
             if (imm != null && focus != null && imm.isActive(focus)) active = true;
-        } catch (Exception ignored) {}
+        } catch (Exception ignored46) {}
         if (!active) return false;
         try {
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
             if (imm != null) {
                 imm.hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(), 0);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored47) {}
         // titik terakhir dipertahankan: fokus tidak di-clear
         keyboardVisible = false;
         return true;
@@ -852,7 +852,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored48) {}
     }
 
     private static String readAllText(java.io.File f) throws Exception {
@@ -863,14 +863,14 @@ public class MainActivity extends AppCompatActivity {
             int n;
             while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
             return new String(bos.toByteArray(), "UTF-8");
-        } finally { try { in.close(); } catch (Exception ignored) {} }
+        } finally { try { in.close(); } catch (Exception ignored49) {} }
     }
 
     private void appendLine(java.io.File f, String line) {
         try {
             java.io.FileOutputStream out = new java.io.FileOutputStream(f, true);
-            try { out.write((line + "\n").getBytes("UTF-8")); } finally { try { out.close(); } catch (Exception ignored) {} }
-        } catch (Exception ignored) {}
+            try { out.write((line + "\n").getBytes("UTF-8")); } finally { try { out.close(); } catch (Exception ignored50) {} }
+        } catch (Exception ignored51) {}
     }
 
     private void showUnknownUrlSheet(final String url, final String pageHost, final Runnable onAllow) {
@@ -887,7 +887,7 @@ public class MainActivity extends AppCompatActivity {
                                 appendLine(new java.io.File(getFilesDir(), "custom_white.txt"), h);
                             }
                             if (onAllow != null) onAllow.run();
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored52) {}
                     })
                     .setNegativeButton("Batal", (di, w) -> {})
                     .setNeutralButton("Tandai iklan", (di, w) -> {
@@ -900,7 +900,7 @@ public class MainActivity extends AppCompatActivity {
                                 synchronized (adBlock) { adBlock.addLine(url); }
                                 appendLine(new java.io.File(getFilesDir(), "custom_block.txt"), url);
                             }
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored53) {}
                     })
                     .create();
             showSheet(dlg);
@@ -912,8 +912,8 @@ public class MainActivity extends AppCompatActivity {
                     lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
                     win.setAttributes(lp);
                 }
-            } catch (Exception ignored) {}
-        } catch (Exception ignored) {}
+            } catch (Exception ignored54) {}
+        } catch (Exception ignored55) {}
     }
 
     private void showDownloadConfirm(String url, String fileName, String mime, Runnable onConfirm) {
@@ -925,7 +925,7 @@ public class MainActivity extends AppCompatActivity {
                     .setTitle("Unduh?")
                     .setMessage(msg)
                     .setPositiveButton("Unduh", (di, w) -> {
-                        try { if (onConfirm != null) onConfirm.run(); } catch (Exception ignored) {}
+                        try { if (onConfirm != null) onConfirm.run(); } catch (Exception ignored56) {}
                     })
                     .setNegativeButton("Batal", null)
                     .create();
@@ -938,8 +938,8 @@ public class MainActivity extends AppCompatActivity {
                     lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
                     win.setAttributes(lp);
                 }
-            } catch (Exception ignored) {}
-        } catch (Exception ignored) {}
+            } catch (Exception ignored57) {}
+        } catch (Exception ignored58) {}
     }
 
     private void showImageManage(String imgUrl) {
@@ -950,11 +950,11 @@ public class MainActivity extends AppCompatActivity {
                         try {
                             if (which == 0) chooseDrawerToSave(imgUrl);
                             else makeWebView(imgUrl);
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored59) {}
                     })
                     .create();
             showSheet(dlg);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored60) {}
     }
 
     private void showLinkManage(String linkUrl) {
@@ -980,11 +980,11 @@ public class MainActivity extends AppCompatActivity {
                                             @Override public void onError(String msg) {}
                                         }));
                             }
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored61) {}
                     })
                     .create();
             showSheet(dlg);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored62) {}
     }
 
     private void chooseDrawerToSave(String imgUrl) {
@@ -1016,7 +1016,7 @@ public class MainActivity extends AppCompatActivity {
                                 target.mkdirs();
                             }
                             String ua = null;
-                            try { ua = currentWebView().getSettings().getUserAgentString(); } catch (Exception ignored) {}
+                            try { ua = currentWebView().getSettings().getUserAgentString(); } catch (Exception ignored63) {}
                             showDownloadConfirm(imgUrl, android.webkit.URLUtil.guessFileName(imgUrl, null, null), "", () -> DownloadCenter.enqueueToDrawer(this, imgUrl, ua, target,
                                     new DownloadCenter.Callback() {
                                         @Override public void onDone(File drawer) {
@@ -1027,7 +1027,7 @@ public class MainActivity extends AppCompatActivity {
                                         }
                                         @Override public void onError(String msg) {}
                                     }));
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored64) {}
                     })
                     .create();
             showSheet(dlg);
@@ -1039,8 +1039,8 @@ public class MainActivity extends AppCompatActivity {
                     lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
                     win.setAttributes(lp);
                 }
-            } catch (Exception ignored) {}
-        } catch (Exception ignored) {}
+            } catch (Exception ignored65) {}
+        } catch (Exception ignored66) {}
     }
 
     private void showDownloadsSheet() {
@@ -1083,16 +1083,16 @@ public class MainActivity extends AppCompatActivity {
                     boolean canRetry = "error".equals(it.status) || "canceled".equals(it.status);
                     retry.setVisibility(canRetry ? View.VISIBLE : View.GONE);
                     retry.setOnClickListener(vv -> {
-                        try { DownloadCenter.retryItem(MainActivity.this, it); } catch (Exception ignored) {}
+                        try { DownloadCenter.retryItem(MainActivity.this, it); } catch (Exception ignored67) {}
                     });
                     pause.setOnClickListener(vv -> {
                         try {
                             if ("paused".equals(it.status)) DownloadCenter.resumeItem(MainActivity.this, it);
                             else DownloadCenter.pauseItem(MainActivity.this, it);
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored68) {}
                     });
                     cancel.setOnClickListener(vv -> {
-                        try { DownloadCenter.cancelItem(MainActivity.this, it); } catch (Exception ignored) {}
+                        try { DownloadCenter.cancelItem(MainActivity.this, it); } catch (Exception ignored69) {}
                     });
                     return v;
                 }
@@ -1103,11 +1103,11 @@ public class MainActivity extends AppCompatActivity {
                     data.clear();
                     data.addAll(DownloadCenter.snapshot());
                     ad.notifyDataSetChanged();
-                } catch (Exception ignored) {}
+                } catch (Exception ignored70) {}
             };
             DownloadCenter.addObserver(obs);
             dlg.setOnDismissListener(d -> {
-                try { DownloadCenter.removeObserver(obs); } catch (Exception ignored) {}
+                try { DownloadCenter.removeObserver(obs); } catch (Exception ignored71) {}
             });
             showSheet(dlg);
             try {
@@ -1118,8 +1118,8 @@ public class MainActivity extends AppCompatActivity {
                     lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
                     win.setAttributes(lp);
                 }
-            } catch (Exception ignored) {}
-        } catch (Exception ignored) {}
+            } catch (Exception ignored72) {}
+        } catch (Exception ignored73) {}
     }
 
     // ---- Logika dasar UI/UX (berlaku untuk back & semua aksi): keyboard -> pop-up -> stack, mentok = diam ----
@@ -1152,7 +1152,7 @@ public class MainActivity extends AppCompatActivity {
                 WebView gone = webStack.remove(currentWebIdx);
                 webContainer.removeView(gone);
                 gone.destroy();
-            } catch (Exception ignored) {}
+            } catch (Exception ignored74) {}
             currentWebIdx = webStack.size() - 1;
             WebView prev = currentWebView();
             if (prev != null) {
@@ -1178,7 +1178,7 @@ public class MainActivity extends AppCompatActivity {
                         try {
                             startActivity(new android.content.Intent(
                                     android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored75) {}
                     }
                 }
             }
@@ -1189,7 +1189,7 @@ public class MainActivity extends AppCompatActivity {
                 try {
                     if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
                         req.add("android.permission.POST_NOTIFICATIONS");
-                } catch (Exception ignored) {}
+                } catch (Exception ignored76) {}
                 if (!req.isEmpty()) ActivityCompat.requestPermissions(this, req.toArray(new String[0]), 1);
             } else {
                 if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
@@ -1199,7 +1199,7 @@ public class MainActivity extends AppCompatActivity {
                             Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1);
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored77) {}
     }
 
     @Override
@@ -1209,7 +1209,7 @@ public class MainActivity extends AppCompatActivity {
             ensureComicDir();
             refreshGalleryButton();
             if (inGallery) loadGallery();
-        } catch (Exception ignored) {}
+        } catch (Exception ignored78) {}
     }
 
     @Override
@@ -1219,14 +1219,14 @@ public class MainActivity extends AppCompatActivity {
             ensureComicDir();
             refreshGalleryButton();
             if (inGallery) loadGallery();
-        } catch (Exception ignored) {}
+        } catch (Exception ignored79) {}
     }
 
     @Override
     protected void onDestroy() {
-        try { unregisterReceiver(downloadReceiver); } catch (Exception ignored) {}
+        try { unregisterReceiver(downloadReceiver); } catch (Exception ignored80) {}
         for (WebView wv : webStack) {
-            try { wv.destroy(); } catch (Exception ignored) {}
+            try { wv.destroy(); } catch (Exception ignored81) {}
         }
         webStack.clear();
         super.onDestroy();
