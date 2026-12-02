@@ -27,6 +27,14 @@ android {
     }
 }
 
+configurations.all {
+    // appcompat 1.7.0 bawa kotlin-stdlib 1.8.22; modul jdk7/jdk8 lawas
+    // (1.6.x) isinya kelas yang sama -> Duplicate class. Kelasnya sudah
+    // menyatu di stdlib sejak Kotlin 1.8, jadi modul lama aman dibuang.
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+}
+
 dependencies {
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'androidx.viewpager2:viewpager2:1.0.0'
