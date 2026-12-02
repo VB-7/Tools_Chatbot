@@ -83,6 +83,9 @@ public class MainActivity extends AppCompatActivity {
 
     // Mesin AdBlock tepat: 4 ember + whitelist-dulu + $options dihormati
     private final AdBlockEngine adBlock = new AdBlockEngine();
+    private static final java.util.Set<String> IMAGE_EXT = new java.util.HashSet<>(java.util.Arrays.asList(
+            "jpg", "jpeg", "png", "webp", "gif", "bmp"
+    ));
     private static final String TRUSTED_ROOT = "nhentai.net";
     private String pendingBlobMime = "";
     private String pendingBlobDisposition = null;
