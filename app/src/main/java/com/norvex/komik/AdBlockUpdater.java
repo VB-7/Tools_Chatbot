@@ -1,0 +1,201 @@
+package com.norvex.komik;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Update AdBlock otomatis di background. User tidak mengatur apapun.
+ * Default: semua 27 sumber nyala, mode Auto (hormat Expires, fallback Harian).
+ */
+public final class AdBlockUpdater {
+
+    private AdBlockUpdater() {}
+
+    public static final List<String> SOURCES = Arrays.asList(
+            "https://www.apps2sd.info/idm/filters.txt",
+            "https://easylist.to/easylist/easylist.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
+            "https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt",
+            "https://easylist.to/easylist/easyprivacy.txt",
+            "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext",
+            "https://raw.githubusercontent.com/reek/anti-adblock-killer/master/anti-adblock-killer-filters.txt",
+            "https://easylist-downloads.adblockplus.org/antiadblockfilters.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt",
+            "https://filters.adtidy.org/extension/ublock/filters/11.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/resource-abuse.txt",
+            "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-online.txt",
+            "https://filters.adtidy.org/extension/ublock/filters/14.txt",
+            "https://secure.fanboy.co.nz/fanboy-annoyance.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances.txt",
+            "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
+            "https://badmojr.github.io/1Hosts/Lite/hosts.txt",
+            "https://secure.fanboy.co.nz/fanboy-indian.txt",
+            "https://filters.adtidy.org/windows/filters/13.txt?id=13",
+            "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt",
+            "https://filters.adtidy.org/windows/filters/1.txt?id=1",
+            "https://easylist-downloads.adblockplus.org/easylistgermany.txt",
+            "https://abp.oisd.nl",
+            "https://raw.githubusercontent.com/bogachenko/fuckfuckadblock/master/fuckfuckadblock.txt",
+            "https://pgl.yoyo.org/as/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext"
+    );
+
+    private static File cacheDir(Context ctx) {
+        File d = new File(ctx.getFilesDir(), "adblock_cache");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private static SharedPreferences prefs(Context ctx) {
+        return ctx.getSharedPreferences("adblock_auto", Context.MODE_PRIVATE);
+    }
+
+    private static long parseExpiresToMs(String header) {
+        // "! Expires: 1 day / 4 days / 12 hours" -> ms. Gagal -> Harian.
+        try {
+            String h = header.toLowerCase(Locale.US);
+            long day = 24L * 3600 * 1000;
+            if (h.contains("hour")) {
+                long n = firstNumber(h, 12);
+                return n * 3600 * 1000;
+            }
+            long n = firstNumber(h, 1);
+            if (h.contains("day")) return n * day;
+            return day;
+        } catch (Exception e) {
+            return 24L * 3600 * 1000;
+        }
+    }
+
+    private static long firstNumber(String s, long def) {
+        try {
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if (c >= '0' && c <= '9') b.append(c);
+                else if (b.length() > 0) break;
+            }
+            if (b.length() == 0) return def;
+            return Long.parseLong(b.toString());
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    private static byte[] fetch(String url) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(20000);
+        c.setReadTimeout(30000);
+        c.setRequestProperty("User-Agent", "Komik/1.0");
+        c.setInstanceFollowRedirects(true);
+        int code = c.getResponseCode();
+        if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+        InputStream in = c.getInputStream();
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[32768];
+            int n, total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > 8 * 1024 * 1024) break; // cap 8MB per list agar tepat tidak rakus
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        } finally { try { in.close(); } catch (Exception ignored) {} }
+    }
+
+    /** Jalankan sekali di background saat app start. Silent total. */
+    public static void refreshInBackground(Context ctx, AdBlockEngine engine, Runnable onDone) {
+        new Thread(() -> {
+            try {
+                File dir = cacheDir(ctx);
+                SharedPreferences sp = prefs(ctx);
+                long now = System.currentTimeMillis();
+                boolean changed = false;
+                for (int i = 0; i < SOURCES.size(); i++) {
+                    String url = SOURCES.get(i);
+                    String key = "next_" + i;
+                    long next = sp.getLong(key, 0);
+                    File cf = new File(dir, "list_" + i + ".txt");
+                    byte[] data = null;
+                    boolean useCache = cf.exists() && now < next;
+                    if (useCache) {
+                        try {
+                            FileInputStream fin = new FileInputStream(cf);
+                            try {
+                                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                                byte[] buf = new byte[32768];
+                                int n;
+                                while ((n = fin.read(buf)) > 0) bos.write(buf, 0, n);
+                                data = bos.toByteArray();
+                            } finally { try { fin.close(); } catch (Exception ignored) {} }
+                        } catch (Exception ignored) { data = null; useCache = false; }
+                    }
+                    if (!useCache) {
+                        try {
+                            data = fetch(url);
+                            try {
+                                FileOutputStream fout = new FileOutputStream(cf);
+                                try { fout.write(data); } finally { try { fout.close(); } catch (Exception ignored) {} }
+                            } catch (Exception ignored) {}
+                            // Expires dari isi file, fallback Harian
+                            String txt = new String(data, "UTF-8");
+                            String exp = "";
+                            for (String line : txt.split("\r?\n", 200)) {
+                                if (line.startsWith("!")) {
+                                    String low = line.toLowerCase(Locale.US);
+                                    if (low.contains("expires")) { exp = line; break; }
+                                } else break;
+                            }
+                            long ttl = exp.isEmpty() ? 24L * 3600 * 1000 : parseExpiresToMs(exp);
+                            sp.edit().putLong(key, now + ttl).apply();
+                            changed = true;
+                        } catch (Exception ignored) {
+                            // gagal -> pakai cache lama bila ada
+                            if (cf.exists() && data == null) {
+                                try {
+                                    FileInputStream fin = new FileInputStream(cf);
+                                    try {
+                                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                                        byte[] buf = new byte[32768];
+                                        int n;
+                                        while ((n = fin.read(buf)) > 0) bos.write(buf, 0, n);
+                                        data = bos.toByteArray();
+                                    } finally { try { fin.close(); } catch (Exception ignored) {} }
+                                } catch (Exception ignored) {}
+                            }
+                        }
+                    }
+                    if (data == null) continue;
+                    try {
+                        String txt = new String(data, "UTF-8");
+                        // parse per-baris langsung ke engine (sinkron di thread ini)
+                        synchronized (engine) {
+                            for (String line : txt.split("\r?\n")) {
+                                if (line.length() > 4096) continue;
+                                engine.addLine(line);
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (onDone != null) {
+                    try { onDone.run(); } catch (Exception ignored) {}
+                }
+            }
+        }).start();
+    }
+}

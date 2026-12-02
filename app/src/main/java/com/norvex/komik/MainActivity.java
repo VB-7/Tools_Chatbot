@@ -1,0 +1,1234 @@
+package com.norvex.komik;
+
+import android.Manifest;
+import android.app.DownloadManager;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.content.BroadcastReceiver;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Environment;
+import android.app.Dialog;
+import android.graphics.Rect;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.CookieManager;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
+import android.webkit.DownloadListener;
+import android.webkit.URLUtil;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ListView;
+import android.widget.ImageView;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * 2 wadah: headerBox (toggle) + mainBox (webContainer/galleryList).
+ * Toggle Gallery<->Browser kembali ke titik terakhir (web stack pause/resume,
+ * gallery scroll + dir dipertahankan). Back silent: mundur per-step, mentok = diam.
+ */
+public class MainActivity extends AppCompatActivity {
+
+    private static final String START_URL = "https://nhentai.net/";
+    private static final String COMIC_SUBDIR = "N_Comic";
+
+    private Button toggleBtn;
+    private FrameLayout webContainer;
+    private ListView galleryList;
+    private ProgressBar progressBar;
+
+    // Browser stack (parity AIA: multi webview id, current/previous/first)
+    private final List<WebView> webStack = new ArrayList<>();
+    private int currentWebIdx = -1;
+
+    // Gallery stack (parity: mundur sampai mentok, home = diam)
+    private final List<File> galleryDirStack = new ArrayList<>();
+    private int galleryScroll = 0;
+    private boolean inGallery = false;
+
+    // Logika dasar UI/UX: keyboard -> pop-up -> stack (semua silent)
+    private FrameLayout fullscreenContainer;
+    private View customView;
+    private WebChromeClient.CustomViewCallback customCallback;
+    private final java.util.Deque<Dialog> popupStack = new java.util.ArrayDeque<>();
+    private View activityRoot;
+    private boolean keyboardVisible = false;
+    private BroadcastReceiver downloadReceiver;
+
+    // Mesin AdBlock tepat: 4 ember + whitelist-dulu + $options dihormati
+    private final AdBlockEngine adBlock = new AdBlockEngine();
+    private static final String TRUSTED_ROOT = "nhentai.net";
+    private String pendingBlobMime = "";
+    private String pendingBlobDisposition = null;
+
+    private static String JSONObject_quote(String s) {
+        if (s == null) return "\"\"";
+        StringBuilder sb = new StringBuilder();
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"') sb.append('\\').append('"');
+            else if (c == '\\') sb.append('\\').append('\\');
+            else if (c == '\n') sb.append('\\').append('n');
+            else if (c == '\r') sb.append('\\').append('r');
+            else if (c == '\t') sb.append('\\').append('t');
+            else if (c < 32) sb.append(String.format("\\u%04x", (int) c));
+            else sb.append(c);
+        }
+        sb.append('"');
+        return sb.toString();
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+        toggleBtn = findViewById(R.id.toggleBtn);
+        webContainer = findViewById(R.id.webContainer);
+        galleryList = findViewById(R.id.galleryList);
+        progressBar = findViewById(R.id.progressBar);
+        fullscreenContainer = findViewById(R.id.fullscreenContainer);
+        activityRoot = findViewById(android.R.id.content);
+        activityRoot.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override
+            public void onGlobalLayout() {
+                Rect r = new Rect();
+                activityRoot.getWindowVisibleDisplayFrame(r);
+                int screenH = activityRoot.getRootView().getHeight();
+                int keypad = screenH - r.bottom;
+                keyboardVisible = keypad > screenH * 0.15;
+            }
+        });
+
+        ensureComicDir();
+        adBlock.addDefaults();
+        try { loadCustomLists(); } catch (Exception ignored) {}
+        try {
+            AdBlockUpdater.refreshInBackground(getApplicationContext(), adBlock, null);
+        } catch (Exception ignored) {}
+        galleryDirStack.add(comicDir());
+
+        makeWebView(START_URL);
+        refreshGalleryButton();
+
+        toggleBtn.setOnClickListener(v -> {
+            if (!inGallery) showGallery();
+            else showBrowser();
+        });
+        toggleBtn.setOnLongClickListener(v -> {
+            try { showDownloadsSheet(); } catch (Exception ignored) {}
+            return true;
+        });
+        galleryList.setOnItemClickListener((p, view, pos, id) -> {
+            Object o = p.getItemAtPosition(pos);
+            if (o == null) return;
+            File cur = galleryDirStack.get(galleryDirStack.size() - 1);
+            File next = new File(cur, String.valueOf(o));
+            if (!next.isDirectory()) return; // file diabaikan, laci = folder
+            File[] subDrawers = next.listFiles(File::isDirectory);
+            int nSub = 0;
+            if (subDrawers != null) {
+                for (File f : subDrawers) if (!f.getName().startsWith(".")) nSub++;
+            }
+            if (nSub > 0) {
+                galleryScroll = 0;
+                galleryDirStack.add(next);
+                loadGallery();
+            } else {
+                List<File> imgs = listImages(next);
+                if (!imgs.isEmpty()) {
+                    openImageSlider(next.getName(), next, imgs);
+                } else {
+                    galleryDirStack.add(next);
+                    loadGallery();
+                }
+            }
+        });
+        galleryList.setOnItemLongClickListener((p, view, pos, id) -> {
+            Object o = p.getItemAtPosition(pos);
+            if (o == null) return true;
+            File cur = galleryDirStack.get(galleryDirStack.size() - 1);
+            File target = new File(cur, String.valueOf(o));
+            if (!target.isDirectory()) return true;
+            showDrawerManage(target);
+            return true;
+        });
+
+        ensureStorageAccess();
+        downloadReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent intent) {
+                try {
+                    long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+                    if (id < 0) return;
+                    boolean ours = DownloadCenter.onDownloadComplete(MainActivity.this, id);
+                    if (ours) {
+                        // laci berubah: segarkan tombol + gallery bila sedang di gallery
+                        refreshGalleryButton();
+                        if (inGallery) loadGallery();
+                    }
+                } catch (Exception ignored) {}
+            }
+        };
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(downloadReceiver,
+                        new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                        Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(downloadReceiver,
+                        new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private File comicDir() {
+        return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), COMIC_SUBDIR);
+    }
+
+    private void ensureComicDir() {
+        try {
+            File d = comicDir();
+            if (!d.exists()) d.mkdirs();
+            File nomedia = new File(d, ".nomedia");
+            if (!nomedia.exists()) nomedia.createNewFile();
+        } catch (Exception ignored) {}
+    }
+
+    // ---- Browser stack ----
+
+    private WebView currentWebView() {
+        if (currentWebIdx < 0 || currentWebIdx >= webStack.size()) return null;
+        return webStack.get(currentWebIdx);
+    }
+
+    private void makeWebView(String url) {
+        WebView prev = currentWebView();
+        if (prev != null) {
+            prev.onPause();
+            prev.setVisibility(View.GONE);
+        }
+        WebView wv = createWebView();
+        webStack.add(wv);
+        currentWebIdx = webStack.size() - 1;
+        webContainer.addView(wv,
+                new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        wv.setVisibility(View.VISIBLE);
+        wv.loadUrl(url);
+    }
+
+    private WebView createWebView() {
+        WebView webView = new WebView(this);
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        CookieManager.getInstance().setAcceptCookie(true);
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String u = request.getUrl().toString();
+                boolean mainFrame = true;
+                try { mainFrame = request.isForMainFrame(); } catch (Exception ignored) {}
+                if (isBlocked(u, pageHostOf(view))) return true; // blockedTap: tetap di url sekarang
+                if (mainFrame && !isTrustedUrl(u)) {
+                    // asing + lolos pencegat -> anggap iklan: dialog bawah, stay dulu
+                    final WebView fv = view;
+                    final String fu = u;
+                    showUnknownUrlSheet(fu, pageHostOf(view), () -> {
+                        try { fv.loadUrl(fu); } catch (Exception ignored) {}
+                    });
+                    return true;
+                }
+                // window.open / target=_blank -> webview baru (masuk stack)
+                if (request.hasGesture() && request.isForMainFrame()) {
+                    // biarkan WebView handle navigasi normal; hanya new-window via onCreateWindow tidak dipakai v1
+                }
+                return false;
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                String u = request.getUrl().toString();
+                // Tepat: shouldIntercept jalan di thread BG, getUrl() hanya aman di UI thread.
+                // Di sini cek tanpa konteks halaman (first-party) agar tidak false-positive $domain=.
+                if (adBlock.isBlocked(u, null)) {
+                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                try {
+                    if (view == currentWebView() && !inGallery) {
+                        progressBar.setVisibility(View.VISIBLE);
+                    }
+                } catch (Exception ignored) {}
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                try {
+                    if (view == currentWebView() && !inGallery) {
+                        progressBar.setVisibility(View.GONE);
+                    }
+                } catch (Exception ignored) {}
+                injectCosmetic(view);
+            }
+        });
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback callback) {
+                if (customView != null) {
+                    try { callback.onCustomViewHidden(); } catch (Exception ignored) {}
+                    return;
+                }
+                customView = view;
+                customCallback = callback;
+                fullscreenContainer.addView(view, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                fullscreenContainer.setVisibility(View.VISIBLE);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                if (customView == null) return;
+                try {
+                    fullscreenContainer.removeView(customView);
+                } catch (Exception ignored) {}
+                fullscreenContainer.setVisibility(View.GONE);
+                customView = null;
+                if (customCallback != null) {
+                    try { customCallback.onCustomViewHidden(); } catch (Exception ignored) {}
+                    customCallback = null;
+                }
+            }
+
+            @Override
+            public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+                android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setMessage(message)
+                        .setPositiveButton(android.R.string.ok, (di, w) -> result.confirm())
+                        .setOnCancelListener(di -> result.cancel())
+                        .create();
+                trackPopup(d);
+                d.show();
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setMessage(message)
+                        .setPositiveButton(android.R.string.ok, (di, w) -> result.confirm())
+                        .setNegativeButton(android.R.string.cancel, (di, w) -> result.cancel())
+                        .setOnCancelListener(di -> result.cancel())
+                        .create();
+                trackPopup(d);
+                d.show();
+                return true;
+            }
+
+            @Override
+            public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, JsPromptResult result) {
+                final android.widget.EditText input = new android.widget.EditText(MainActivity.this);
+                input.setText(defaultValue);
+                android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setMessage(message)
+                        .setView(input)
+                        .setPositiveButton(android.R.string.ok, (di, w) -> result.confirm(input.getText().toString()))
+                        .setNegativeButton(android.R.string.cancel, (di, w) -> result.cancel())
+                        .setOnCancelListener(di -> result.cancel())
+                        .create();
+                trackPopup(d);
+                d.show();
+                return true;
+            }
+
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) {
+                // window.open / target=_blank: buat webview bayangan dulu untuk dapat URL-nya,
+                // kalau iklan -> abaikan (tidak masuk stack, tetap di titik terakhir).
+                try {
+                    WebView temp = createWebView();
+                    temp.setWebViewClient(new WebViewClient() {
+                        @Override
+                        public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
+                            String u = request.getUrl().toString();
+                            if (isBlocked(u, pageHostOf(view))) {
+                                try { v.destroy(); } catch (Exception ignored) {}
+                                return true; // iklan diabaikan
+                            }
+                            if (!isTrustedUrl(u)) {
+                                final String fu = u;
+                                try { v.destroy(); } catch (Exception ignored) {}
+                                showUnknownUrlSheet(fu, pageHostOf(view), () -> makeWebView(fu));
+                                return true;
+                            }
+                            // bukan iklan: pindahkan ke stack utama sebagai webview baru
+                            try { temp.destroy(); } catch (Exception ignored) {}
+                            makeWebView(u);
+                            return true;
+                        }
+
+                        @Override
+                        public void onPageStarted(WebView v, String url, android.graphics.Bitmap favicon) {
+                            super.onPageStarted(v, url, favicon);
+                            if (url != null && isBlocked(url, pageHostOf(view))) {
+                                try { v.stopLoading(); } catch (Exception ignored) {}
+                                try { v.destroy(); } catch (Exception ignored) {}
+                            }
+                        }
+                    });
+                    android.webkit.WebView.WebViewTransport transport =
+                            (android.webkit.WebView.WebViewTransport) resultMsg.obj;
+                    transport.setWebView(temp);
+                    resultMsg.sendToTarget();
+                    return true;
+                } catch (Exception e) {
+                    return false;
+                }
+            }
+
+            @Override
+            public void onCloseWindow(WebView window) {
+                // parity RemoveWebView: tutup webview itu, tampilkan previous, mentok diam
+                try {
+                    int idx = webStack.indexOf(window);
+                    if (idx >= 0) {
+                        try { webContainer.removeView(window); } catch (Exception ignored) {}
+                        try { window.destroy(); } catch (Exception ignored) {}
+                        webStack.remove(idx);
+                        if (currentWebIdx >= webStack.size()) currentWebIdx = webStack.size() - 1;
+                        if (currentWebIdx < 0 && !webStack.isEmpty()) currentWebIdx = 0;
+                        WebView cur = currentWebView();
+                        if (cur != null && !inGallery) {
+                            cur.setVisibility(View.VISIBLE);
+                            cur.onResume();
+                        }
+                        return;
+                    }
+                } catch (Exception ignored) {}
+                // bukan dari stack kita: abaikan diam
+            }
+
+            @Override
+            public void onProgressChanged(WebView view, int p) {
+                // hanya progres webview aktif
+                if (view != currentWebView()) return;
+                if (inGallery) return;
+                if (p < 100) {
+                    progressBar.setVisibility(View.VISIBLE);
+                    progressBar.setProgress(p);
+                } else {
+                    progressBar.setVisibility(View.GONE);
+                }
+            }
+        });
+        webView.setDownloadListener(new DownloadListener() {
+            @Override
+            public void onDownloadStart(String url, String userAgent, String contentDisposition, String mime, long len) {
+                try {
+                    String fn0 = android.webkit.URLUtil.guessFileName(url, contentDisposition, mime);
+                    showDownloadConfirm(url, fn0, mime, () -> startDownloadAfterConfirm(url, userAgent, contentDisposition, mime));
+                } catch (Exception ignored) {}
+            }
+
+            private void startDownloadAfterConfirm(String url, String userAgent, String contentDisposition, String mime) {
+                try {
+                    if (url != null && url.startsWith("blob:")) {
+                        // blob: -> ambil via JS fetch -> base64 -> laci (zip tetap di-unzip + dihapus)
+                        String js = "(function(){try{var u=" + JSONObject_quote(url) + ";fetch(u).then(r=>r.blob()).then(b=>{var fr=new FileReader();fr.onload=function(){try{var b64=(fr.result||'').toString().split(',')[1]||'';KomikBlob.onBlob(b64);}catch(e){}};fr.readAsDataURL(b);}).catch(e=>{});}catch(e){}} )();";
+                        try {
+                            webView.evaluateJavascript(js, null);
+                        } catch (Exception ignored) {}
+                        // fallback nama: pakai guess, mime
+                        pendingBlobMime = mime;
+                        pendingBlobDisposition = contentDisposition;
+                        return;
+                    }
+                    DownloadCenter.enqueue(MainActivity.this, url, userAgent, contentDisposition, mime, comicDir(),
+                            new DownloadCenter.Callback() {
+                                @Override public void onDone(File drawer) {
+                                    refreshGalleryButton();
+                                    if (inGallery) loadGallery();
+                                }
+                                @Override public void onError(String msg) {}
+                            });
+                } catch (Exception ignored) {}
+            }
+        });
+        webView.setOnLongClickListener(v -> {
+            try {
+                WebView.HitTestResult hr = webView.getHitTestResult();
+                if (hr == null) return false;
+                int t = hr.getType();
+                String extra = hr.getExtra();
+                if (extra == null) return false;
+                if (t == WebView.HitTestResult.IMAGE_TYPE
+                        || t == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+                    showImageManage(extra);
+                    return true;
+                } else if (t == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
+                    showLinkManage(extra);
+                    return true;
+                }
+            } catch (Exception ignored) {}
+            return false;
+        });
+        try {
+            webView.addJavascriptInterface(new Object() {
+                @android.webkit.JavascriptInterface
+                public void onBlob(String base64) {
+                    try {
+                        String name = URLUtil.guessFileName(webView.getUrl(), pendingBlobDisposition, pendingBlobMime);
+                        if (name == null || name.isEmpty()) name = "blob.bin";
+                        DownloadCenter.saveBlobBase64(MainActivity.this, name, base64, comicDir(),
+                                new DownloadCenter.Callback() {
+                                    @Override public void onDone(File drawer) {
+                                        runOnUiThread(() -> {
+                                            refreshGalleryButton();
+                                            if (inGallery) loadGallery();
+                                        });
+                                    }
+                                    @Override public void onError(String msg) {}
+                                });
+                    } catch (Exception ignored) {}
+                }
+            }, "KomikBlob");
+        } catch (Exception ignored) {}
+        return webView;
+    }
+
+    private boolean hasDrawers() {
+        try {
+            File d = comicDir();
+            File[] subs = d.listFiles(File::isDirectory);
+            return subs != null && subs.length > 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void refreshGalleryButton() {
+        // tombol Gallery mati bila tidak ada laci setelah /N_Comic/
+        // saat di gallery, tombol bernama Browser -> selalu hidup (jalan pulang)
+        try {
+            if (!inGallery) toggleBtn.setEnabled(hasDrawers());
+            else toggleBtn.setEnabled(true);
+        } catch (Exception ignored) {}
+    }
+
+    private void showGallery() {
+        if (!hasDrawers()) {
+            refreshGalleryButton();
+            return;
+        }
+        inGallery = true;
+        toggleBtn.setText(R.string.browser);
+        refreshGalleryButton();
+        galleryScroll = galleryList.getFirstVisiblePosition();
+        WebView cur = currentWebView();
+        if (cur != null) cur.onPause();
+        webContainer.setVisibility(View.GONE);
+        galleryList.setVisibility(View.VISIBLE);
+        progressBar.setVisibility(View.GONE);
+        loadGallery();
+    }
+
+    private void showBrowser() {
+        inGallery = false;
+        toggleBtn.setText(R.string.gallery);
+        refreshGalleryButton();
+        galleryScroll = galleryList.getFirstVisiblePosition();
+        galleryList.setVisibility(View.GONE);
+        webContainer.setVisibility(View.VISIBLE);
+        WebView cur = currentWebView();
+        if (cur != null) {
+            cur.setVisibility(View.VISIBLE);
+            cur.onResume();
+        }
+        // pastikan hanya webview aktif yang visible (titik terakhir)
+        for (int i = 0; i < webStack.size(); i++) {
+            if (i != currentWebIdx) webStack.get(i).setVisibility(View.GONE);
+        }
+    }
+
+    private void loadGallery() {
+        // hanya laci (folder), file gambar + file luar folder diabaikan
+        List<String> names = new ArrayList<>();
+        try {
+            File d = galleryDirStack.get(galleryDirStack.size() - 1);
+            File[] subs = d.listFiles(File::isDirectory);
+            if (subs != null) {
+                Arrays.sort(subs, NaturalOrder.BY_NAME);
+                for (File f : subs) {
+                    if (f.getName().startsWith(".")) continue;
+                    names.add(f.getName());
+                }
+            }
+        } catch (Exception ignored) {}
+        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, names);
+        galleryList.setAdapter(ad);
+        try { galleryList.setSelection(galleryScroll); } catch (Exception ignored) {}
+    }
+
+    private List<File> listImages(File dir) {
+        List<File> out = new ArrayList<>();
+        try {
+            File[] fs = dir.listFiles();
+            if (fs == null) return out;
+            Arrays.sort(fs, NaturalOrder.BY_NAME);
+            for (File f : fs) {
+                if (!f.isFile()) continue;
+                if (f.getName().startsWith(".")) continue;
+                String n = f.getName();
+                int dot = n.lastIndexOf('.');
+                if (dot < 0) continue;
+                String ext = n.substring(dot + 1).toLowerCase(java.util.Locale.US);
+                if (IMAGE_EXT.contains(ext)) out.add(f);
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private void openImageSlider(String title, File dir, List<File> imgs) {
+        try {
+            ImageSliderDialog d = new ImageSliderDialog(this, title, dir.getAbsolutePath(), imgs);
+            showSheet(d);
+        } catch (Exception ignored) {}
+    }
+
+    private void showDrawerManage(File target) {
+        try {
+            List<File> imgs = listImages(target);
+            File[] subs = target.listFiles(File::isDirectory);
+            int nSub = 0;
+            if (subs != null) for (File f : subs) if (!f.getName().startsWith(".")) nSub++;
+            String info = target.getName() + "\n" + nSub + " laci, " + imgs.size() + " gambar";
+            android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                    .setTitle("Kelola laci")
+                    .setMessage(info)
+                    .setItems(new String[]{"Buka", "Ganti nama", "Hapus", "Detail"}, (di, which) -> {
+                        try {
+                            if (which == 0) {
+                                galleryScroll = 0;
+                                galleryDirStack.add(target);
+                                loadGallery();
+                            } else if (which == 1) {
+                                android.widget.EditText input = new android.widget.EditText(this);
+                                input.setText(target.getName());
+                                android.app.AlertDialog rd = new android.app.AlertDialog.Builder(this)
+                                        .setTitle("Ganti nama laci")
+                                        .setView(input)
+                                        .setPositiveButton("OK", (d2, w) -> {
+                                            try {
+                                                String nn = DownloadCenter.sanitize(input.getText().toString());
+                                                if (nn.isEmpty()) return;
+                                                File nt = new File(target.getParentFile(), nn);
+                                                if (nt.exists()) return;
+                                                target.renameTo(nt);
+                                                loadGallery();
+                                                refreshGalleryButton();
+                                            } catch (Exception ignored) {}
+                                        })
+                                        .setNegativeButton("Batal", null)
+                                        .create();
+                                showSheet(rd);
+                            } else if (which == 2) {
+                                android.app.AlertDialog cd = new android.app.AlertDialog.Builder(this)
+                                        .setTitle("Hapus laci?")
+                                        .setMessage(target.getName() + "\nIsi ikut terhapus.")
+                                        .setPositiveButton("Hapus", (d2, w) -> {
+                                            try {
+                                                deleteRecursive(target);
+                                                loadGallery();
+                                                refreshGalleryButton();
+                                            } catch (Exception ignored) {}
+                                        })
+                                        .setNegativeButton("Batal", null)
+                                        .create();
+                                showSheet(cd);
+                            } else {
+                                android.app.AlertDialog id = new android.app.AlertDialog.Builder(this)
+                                        .setTitle(target.getName())
+                                        .setMessage(info + "\n" + target.getAbsolutePath())
+                                        .setPositiveButton("OK", null)
+                                        .create();
+                                showSheet(id);
+                            }
+                        } catch (Exception ignored) {}
+                    })
+                    .create();
+            showSheet(dlg);
+        } catch (Exception ignored) {}
+    }
+
+    private static void deleteRecursive(File f) {
+        try {
+            if (f == null || !f.exists()) return;
+            if (f.isDirectory()) {
+                File[] subs = f.listFiles();
+                if (subs != null) for (File c : subs) deleteRecursive(c);
+            }
+            f.delete();
+        } catch (Exception ignored) {}
+    }
+
+    // ---- AdBlock helpers ----
+
+    private String pageHostOf(WebView view) {
+        try {
+            String u = view.getUrl();
+            if (u == null) return "";
+            String h = Uri.parse(u).getHost();
+            return h == null ? "" : h.toLowerCase(Locale.US);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private boolean isBlocked(String url) {
+        // tanpa konteks halaman: anggap first-party (tetap tepat untuk subresource umum)
+        return adBlock.isBlocked(url, null);
+    }
+
+    private boolean isBlocked(String url, String pageHost) {
+        return adBlock.isBlocked(url, pageHost);
+    }
+
+    private void injectCosmetic(WebView view) {
+        try {
+            String pageUrl = view.getUrl();
+            if (pageUrl == null) return;
+            java.util.List<String> sels = adBlock.cosmeticsFor(pageUrl);
+            if (sels.isEmpty()) return;
+            StringBuilder sb = new StringBuilder("(function(){try{var s=[");
+            for (int i = 0; i < sels.size(); i++) {
+                if (i > 0) sb.append(",");
+                sb.append("'").append(sels.get(i).replace("\\", "\\\\").replace("'", "\\'")).append("'");
+            }
+            sb.append("];s.forEach(function(sel){try{document.querySelectorAll(sel).forEach(function(e){e.style.display='none';});}catch(_){}});}catch(_){}})();");
+            view.evaluateJavascript(sb.toString(), null);
+        } catch (Exception ignored) {}
+    }
+
+    private void trackPopup(Dialog d) {
+        // pop-up selalu lewat satu pintu (stack) agar back tutup satu-per-satu
+        popupStack.push(d);
+        try {
+            d.setOnDismissListener(di -> popupStack.remove(d));
+        } catch (Exception ignored) {}
+    }
+
+    /** Dipakai sheet/slider preview gallery (parity Tools_Sheet). */
+    private void showSheet(Dialog d) {
+        trackPopup(d);
+        try { d.show(); } catch (Exception ignored) {}
+    }
+
+    private boolean closeTopPopupIfShown() {
+        if (customView != null) {
+            try {
+                fullscreenContainer.removeView(customView);
+            } catch (Exception ignored) {}
+            fullscreenContainer.setVisibility(View.GONE);
+            customView = null;
+            if (customCallback != null) {
+                try { customCallback.onCustomViewHidden(); } catch (Exception ignored) {}
+                customCallback = null;
+            }
+            return true;
+        }
+        if (fullscreenContainer.getVisibility() == View.VISIBLE
+                && fullscreenContainer.getChildCount() > 0) {
+            try { fullscreenContainer.removeAllViews(); } catch (Exception ignored) {}
+            fullscreenContainer.setVisibility(View.GONE);
+            return true;
+        }
+        while (!popupStack.isEmpty()) {
+            Dialog d = popupStack.peek();
+            if (d == null) { popupStack.poll(); continue; }
+            try {
+                if (d.isShowing()) {
+                    d.dismiss();
+                    return true;
+                } else {
+                    popupStack.poll();
+                }
+            } catch (Exception ignored) {
+                try { popupStack.poll(); } catch (Exception ignored) {}
+            }
+        }
+        return false;
+    }
+
+    private boolean hideKeyboardIfShown() {
+        android.view.View focus = getCurrentFocus();
+        boolean active = keyboardVisible;
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && focus != null && imm.isActive(focus)) active = true;
+        } catch (Exception ignored) {}
+        if (!active) return false;
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(), 0);
+            }
+        } catch (Exception ignored) {}
+        // titik terakhir dipertahankan: fokus tidak di-clear
+        keyboardVisible = false;
+        return true;
+    }
+
+    
+    private boolean isTrustedUrl(String url) {
+        try {
+            if (url == null) return true;
+            String u = url.trim();
+            if (u.startsWith("about:") || u.startsWith("data:")) return true;
+            String host = AdBlockEngine.hostOfUrl(u);
+            if (host.isEmpty()) return true;
+            return host.equals(TRUSTED_ROOT) || host.endsWith("." + TRUSTED_ROOT);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void loadCustomLists() {
+        try {
+            java.io.File dir = getFilesDir();
+            java.io.File b = new java.io.File(dir, "custom_block.txt");
+            if (b.exists()) {
+                String t = readAllText(b);
+                synchronized (adBlock) {
+                    for (String line : t.split("\\r?\\n")) {
+                        if (!line.trim().isEmpty()) adBlock.addLine(line.trim());
+                    }
+                }
+            }
+            java.io.File w = new java.io.File(dir, "custom_white.txt");
+            if (w.exists()) {
+                String t = readAllText(w);
+                synchronized (adBlock) {
+                    for (String line : t.split("\\r?\\n")) {
+                        if (line.trim().isEmpty()) continue;
+                        String h = line.trim().toLowerCase(java.util.Locale.US);
+                        if (h.startsWith("@@")) adBlock.addLine(h);
+                        else adBlock.addLine("@@" + h);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static String readAllText(java.io.File f) throws Exception {
+        java.io.FileInputStream in = new java.io.FileInputStream(f);
+        try {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[32768];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), "UTF-8");
+        } finally { try { in.close(); } catch (Exception ignored) {} }
+    }
+
+    private void appendLine(java.io.File f, String line) {
+        try {
+            java.io.FileOutputStream out = new java.io.FileOutputStream(f, true);
+            try { out.write((line + "\n").getBytes("UTF-8")); } finally { try { out.close(); } catch (Exception ignored) {} }
+        } catch (Exception ignored) {}
+    }
+
+    private void showUnknownUrlSheet(final String url, final String pageHost, final Runnable onAllow) {
+        try {
+            String host = AdBlockEngine.hostOfUrl(url);
+            android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                    .setTitle("Buka luar nhentai?")
+                    .setMessage(host + "\n" + url + "\n\nDianggap iklan bila tidak dikenal.")
+                    .setPositiveButton("Bukan iklan", (di, w) -> {
+                        try {
+                            String h = AdBlockEngine.hostOfUrl(url);
+                            if (!h.isEmpty()) {
+                                synchronized (adBlock) { adBlock.addLine("@@" + h); }
+                                appendLine(new java.io.File(getFilesDir(), "custom_white.txt"), h);
+                            }
+                            if (onAllow != null) onAllow.run();
+                        } catch (Exception ignored) {}
+                    })
+                    .setNegativeButton("Batal", (di, w) -> {})
+                    .setNeutralButton("Tandai iklan", (di, w) -> {
+                        try {
+                            String h = AdBlockEngine.hostOfUrl(url);
+                            if (!h.isEmpty()) {
+                                synchronized (adBlock) { adBlock.addLine(h); }
+                                appendLine(new java.io.File(getFilesDir(), "custom_block.txt"), h);
+                            } else {
+                                synchronized (adBlock) { adBlock.addLine(url); }
+                                appendLine(new java.io.File(getFilesDir(), "custom_block.txt"), url);
+                            }
+                        } catch (Exception ignored) {}
+                    })
+                    .create();
+            showSheet(dlg);
+            try {
+                android.view.Window win = dlg.getWindow();
+                if (win != null) {
+                    win.setGravity(80);
+                    android.view.WindowManager.LayoutParams lp = win.getAttributes();
+                    lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
+                    win.setAttributes(lp);
+                }
+            } catch (Exception ignored) {}
+        } catch (Exception ignored) {}
+    }
+
+    private void showDownloadConfirm(String url, String fileName, String mime, Runnable onConfirm) {
+        try {
+            String msg = (fileName == null ? "" : fileName + "\n") + url
+                    + (mime == null || mime.isEmpty() ? "" : "\n" + mime)
+                    + "\n\nBisa jadi iklan/malware. Unduh hanya bila yakin.";
+            android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                    .setTitle("Unduh?")
+                    .setMessage(msg)
+                    .setPositiveButton("Unduh", (di, w) -> {
+                        try { if (onConfirm != null) onConfirm.run(); } catch (Exception ignored) {}
+                    })
+                    .setNegativeButton("Batal", null)
+                    .create();
+            showSheet(dlg);
+            try {
+                android.view.Window win = dlg.getWindow();
+                if (win != null) {
+                    win.setGravity(80);
+                    android.view.WindowManager.LayoutParams lp = win.getAttributes();
+                    lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
+                    win.setAttributes(lp);
+                }
+            } catch (Exception ignored) {}
+        } catch (Exception ignored) {}
+    }
+
+    private void showImageManage(String imgUrl) {
+        try {
+            android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                    .setTitle("Gambar")
+                    .setItems(new String[]{"Simpan ke laci...", "Buka di window baru"}, (di, which) -> {
+                        try {
+                            if (which == 0) chooseDrawerToSave(imgUrl);
+                            else makeWebView(imgUrl);
+                        } catch (Exception ignored) {}
+                    })
+                    .create();
+            showSheet(dlg);
+        } catch (Exception ignored) {}
+    }
+
+    private void showLinkManage(String linkUrl) {
+        try {
+            boolean ad = isBlocked(linkUrl, pageHostOf(currentWebView()));
+            android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                    .setTitle(ad ? "Link (iklan)" : "Link")
+                    .setItems(new String[]{"Buka di window baru", "Unduh target"}, (di, which) -> {
+                        try {
+                            if (which == 0) {
+                                if (ad) return;
+                                makeWebView(linkUrl);
+                            } else {
+                                String fn1 = android.webkit.URLUtil.guessFileName(linkUrl, null, null);
+                                showDownloadConfirm(linkUrl, fn1, "", () -> DownloadCenter.enqueue(this, linkUrl, null, null, null, comicDir(),
+                                        new DownloadCenter.Callback() {
+                                            @Override public void onDone(File drawer) {
+                                                runOnUiThread(() -> {
+                                                    refreshGalleryButton();
+                                                    if (inGallery) loadGallery();
+                                                });
+                                            }
+                                            @Override public void onError(String msg) {}
+                                        }));
+                            }
+                        } catch (Exception ignored) {}
+                    })
+                    .create();
+            showSheet(dlg);
+        } catch (Exception ignored) {}
+    }
+
+    private void chooseDrawerToSave(String imgUrl) {
+        try {
+            File root = comicDir();
+            File[] subs = root.listFiles(File::isDirectory);
+            java.util.List<File> drawers = new java.util.ArrayList<>();
+            java.util.List<String> names = new java.util.ArrayList<>();
+            if (subs != null) {
+                Arrays.sort(subs, NaturalOrder.BY_NAME);
+                for (File f : subs) {
+                    if (f.getName().startsWith(".")) continue;
+                    if (f.getName().equals(".tmp")) continue;
+                    drawers.add(f);
+                    names.add(f.getName());
+                }
+            }
+            names.add("Laci baru (judul halaman)...");
+            android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                    .setTitle("Simpan ke laci")
+                    .setItems(names.toArray(new String[0]), (di, which) -> {
+                        try {
+                            File target;
+                            if (which < drawers.size()) target = drawers.get(which);
+                            else {
+                                String title = currentWebView() != null && currentWebView().getTitle() != null
+                                        ? currentWebView().getTitle() : "Comic";
+                                target = DownloadCenter.uniqueDir(root, title);
+                                target.mkdirs();
+                            }
+                            String ua = null;
+                            try { ua = currentWebView().getSettings().getUserAgentString(); } catch (Exception ignored) {}
+                            showDownloadConfirm(imgUrl, android.webkit.URLUtil.guessFileName(imgUrl, null, null), "", () -> DownloadCenter.enqueueToDrawer(this, imgUrl, ua, target,
+                                    new DownloadCenter.Callback() {
+                                        @Override public void onDone(File drawer) {
+                                            runOnUiThread(() -> {
+                                                refreshGalleryButton();
+                                                if (inGallery) loadGallery();
+                                            });
+                                        }
+                                        @Override public void onError(String msg) {}
+                                    }));
+                        } catch (Exception ignored) {}
+                    })
+                    .create();
+            showSheet(dlg);
+            try {
+                android.view.Window win = dlg.getWindow();
+                if (win != null) {
+                    win.setGravity(80);
+                    android.view.WindowManager.LayoutParams lp = win.getAttributes();
+                    lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
+                    win.setAttributes(lp);
+                }
+            } catch (Exception ignored) {}
+        } catch (Exception ignored) {}
+    }
+
+    private void showDownloadsSheet() {
+        try {
+            android.app.Dialog dlg = new android.app.Dialog(this);
+            dlg.setContentView(R.layout.dialog_downloads);
+            ListView list = dlg.findViewById(R.id.dlList);
+            java.util.List<DownloadCenter.Item> data = DownloadCenter.snapshot();
+            android.widget.BaseAdapter ad = new android.widget.BaseAdapter() {
+                @Override public int getCount() { return data.size(); }
+                @Override public Object getItem(int p) { return data.get(p); }
+                @Override public long getItemId(int p) { return p; }
+                @Override public View getView(int p, View cv, ViewGroup parent) {
+                    View v = cv;
+                    if (v == null) {
+                        v = getLayoutInflater().inflate(R.layout.item_download, parent, false);
+                    }
+                    DownloadCenter.Item it = data.get(p);
+                    TextView name = v.findViewById(R.id.dlName);
+                    ProgressBar bar = v.findViewById(R.id.dlBar);
+                    TextView note = v.findViewById(R.id.dlNote);
+                    TextView st = v.findViewById(R.id.dlStatus);
+                    Button pause = v.findViewById(R.id.dlPause);
+                    Button retry = v.findViewById(R.id.dlRetry);
+                    Button cancel = v.findViewById(R.id.dlCancel);
+                    name.setText(it.name);
+                    int pct = it.total > 0 ? (int) (it.done * 100 / it.total) : 0;
+                    bar.setProgress(it.total > 0 ? pct : 0);
+                    bar.setIndeterminate(it.total <= 0 && "running".equals(it.status));
+                    String detail = it.status + (it.total > 0 ? " " + pct + "%" : " " + it.done + "B");
+                    st.setText(detail);
+                    if (it.note != null && !it.note.isEmpty()) {
+                        note.setVisibility(View.VISIBLE);
+                        note.setText(it.note);
+                    } else note.setVisibility(View.GONE);
+                    pause.setText("paused".equals(it.status) ? "Lanjut" : "Pause");
+                    pause.setEnabled("running".equals(it.status) || "paused".equals(it.status));
+                    boolean active = "running".equals(it.status) || "paused".equals(it.status);
+                    cancel.setEnabled(active);
+                    boolean canRetry = "error".equals(it.status) || "canceled".equals(it.status);
+                    retry.setVisibility(canRetry ? View.VISIBLE : View.GONE);
+                    retry.setOnClickListener(vv -> {
+                        try { DownloadCenter.retryItem(MainActivity.this, it); } catch (Exception ignored) {}
+                    });
+                    pause.setOnClickListener(vv -> {
+                        try {
+                            if ("paused".equals(it.status)) DownloadCenter.resumeItem(MainActivity.this, it);
+                            else DownloadCenter.pauseItem(MainActivity.this, it);
+                        } catch (Exception ignored) {}
+                    });
+                    cancel.setOnClickListener(vv -> {
+                        try { DownloadCenter.cancelItem(MainActivity.this, it); } catch (Exception ignored) {}
+                    });
+                    return v;
+                }
+            };
+            list.setAdapter(ad);
+            DownloadCenter.Observer obs = () -> {
+                try {
+                    data.clear();
+                    data.addAll(DownloadCenter.snapshot());
+                    ad.notifyDataSetChanged();
+                } catch (Exception ignored) {}
+            };
+            DownloadCenter.addObserver(obs);
+            dlg.setOnDismissListener(d -> {
+                try { DownloadCenter.removeObserver(obs); } catch (Exception ignored) {}
+            });
+            showSheet(dlg);
+            try {
+                android.view.Window win = dlg.getWindow();
+                if (win != null) {
+                    win.setGravity(80);
+                    android.view.WindowManager.LayoutParams lp = win.getAttributes();
+                    lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
+                    win.setAttributes(lp);
+                }
+            } catch (Exception ignored) {}
+        } catch (Exception ignored) {}
+    }
+
+    // ---- Logika dasar UI/UX (berlaku untuk back & semua aksi): keyboard -> pop-up -> stack, mentok = diam ----
+
+    @Override
+    public void onBackPressed() {
+        // 1) keyboard dulu
+        if (hideKeyboardIfShown()) return;
+        // 2) pop-up (fullscreen video / sheet / JS dialog)
+        if (closeTopPopupIfShown()) return;
+        // 3) baru stack
+        if (inGallery) {
+            // mundur gallery sampai mentok (home = diam)
+            if (galleryDirStack.size() > 1) {
+                galleryDirStack.remove(galleryDirStack.size() - 1);
+                galleryScroll = 0;
+                loadGallery();
+            }
+            // mentok: diam, tanpa notif/exit
+            return;
+        }
+        WebView cur = currentWebView();
+        if (cur != null && cur.canGoBack()) {
+            cur.goBack();
+            return;
+        }
+        // mentok di webview ini -> masuk webview sebelumnya bila ada
+        if (currentWebIdx > 0) {
+            try {
+                WebView gone = webStack.remove(currentWebIdx);
+                webContainer.removeView(gone);
+                gone.destroy();
+            } catch (Exception ignored) {}
+            currentWebIdx = webStack.size() - 1;
+            WebView prev = currentWebView();
+            if (prev != null) {
+                prev.setVisibility(View.VISIBLE);
+                prev.onResume();
+            }
+            return;
+        }
+        // webview utama + mentok: diam, tidak keluar aplikasi
+    }
+
+    private void ensureStorageAccess() {
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                // Android 11+: butuh MANAGE_ALL_FILES untuk /Download/N_Comic/ publik
+                if (!Environment.isExternalStorageManager()) {
+                    try {
+                        android.content.Intent it = new android.content.Intent(
+                                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                Uri.parse("package:" + getPackageName()));
+                        startActivity(it);
+                    } catch (Exception e) {
+                        try {
+                            startActivity(new android.content.Intent(
+                                    android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                java.util.List<String> req = new java.util.ArrayList<>();
+                if (checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED)
+                    req.add(Manifest.permission.READ_MEDIA_IMAGES);
+                try {
+                    if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
+                        req.add("android.permission.POST_NOTIFICATIONS");
+                } catch (Exception ignored) {}
+                if (!req.isEmpty()) ActivityCompat.requestPermissions(this, req.toArray(new String[0]), 1);
+            } else {
+                if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                        || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(this, new String[]{
+                            Manifest.permission.READ_EXTERNAL_STORAGE,
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        try {
+            ensureComicDir();
+            refreshGalleryButton();
+            if (inGallery) loadGallery();
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        try {
+            ensureComicDir();
+            refreshGalleryButton();
+            if (inGallery) loadGallery();
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    protected void onDestroy() {
+        try { unregisterReceiver(downloadReceiver); } catch (Exception ignored) {}
+        for (WebView wv : webStack) {
+            try { wv.destroy(); } catch (Exception ignored) {}
+        }
+        webStack.clear();
+        super.onDestroy();
+    }
+}
