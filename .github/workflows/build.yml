@@ -13,10 +13,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+      - run: echo "ANDROID_HOME=$ANDROID_HOME" && echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" && ls "$ANDROID_HOME/cmdline-tools"
         shell: bash
-      - run: yes | sdkmanager --licenses > /dev/null || true
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+        shell: bash
+      - run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34" "build-tools;34.0.0" "platform-tools"
         shell: bash
       - uses: gradle/actions/setup-gradle@v3
         with:
