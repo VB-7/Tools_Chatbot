@@ -16,14 +16,13 @@ import java.util.Locale;
 
 /**
  * Update AdBlock otomatis di background. User tidak mengatur apapun.
- * Default: semua 27 sumber nyala, mode Auto (hormat Expires, fallback Harian).
+ * Default: semua 26 sumber nyala, mode Auto (hormat Expires, fallback Harian).
  */
 public final class AdBlockUpdater {
 
     private AdBlockUpdater() {}
 
     public static final List<String> SOURCES = Arrays.asList(
-            "https://www.apps2sd.info/idm/filters.txt",
             "https://easylist.to/easylist/easylist.txt",
             "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
             "https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt",
@@ -109,7 +108,7 @@ public final class AdBlockUpdater {
             int n, total = 0;
             while ((n = in.read(buf)) > 0) {
                 total += n;
-                if (total > 8 * 1024 * 1024) break; // cap 8MB per list agar tepat tidak rakus
+                if (total > 4 * 1024 * 1024) break; // cap 4MB per list (hemat RAM)
                 bos.write(buf, 0, n);
             }
             return bos.toByteArray();
@@ -179,14 +178,19 @@ public final class AdBlockUpdater {
                         }
                     }
                     if (data == null) continue;
+                    if (engine.full()) break; // ember penuh: sisa sumber dilewati (hemat RAM)
                     try {
                         String txt = new String(data, "UTF-8");
-                        // parse per-baris langsung ke engine (sinkron di thread ini)
-                        synchronized (engine) {
-                            for (String line : txt.split("\r?\n")) {
-                                if (line.length() > 4096) continue;
-                                engine.addLine(line);
-                            }
+                        // parse per-baris tanpa split boros (hemat transient RAM)
+                        int pos = 0, checked = 0;
+                        int end = txt.length();
+                        while (pos < end) {
+                            int nl = txt.indexOf('\n', pos);
+                            String line;
+                            if (nl < 0) { line = txt.substring(pos); pos = end; }
+                            else { line = txt.substring(pos, nl); pos = nl + 1; }
+                            if (line.length() <= 4096) engine.addLine(line);
+                            if ((++checked & 1023) == 0 && engine.full()) break;
                         }
                     } catch (Exception ignored9) {}
                 }

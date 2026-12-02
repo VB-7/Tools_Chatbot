@@ -143,6 +143,23 @@ public final class DownloadCenter {
             p.url = u; p.fileName = guess; p.tmpFile = dst; p.comicDir = comicDir; p.cb = cb;
             p.isTorrentFile = torrentFile || isZipName(guess) || guess.toLowerCase(Locale.US).endsWith(".torrent");
             synchronized (pending) { pending.put(id, p); }
+            // TEPAT: unduhan http pun tercatat (progres/pause/cancel/retry di sheet).
+            Item hit = new Item();
+            hit.key = "dm:" + id;
+            hit.name = guess;
+            hit.kind = "http";
+            hit.status = "running";
+            hit.total = -1;
+            hit.dmId = id;
+            hit.url = u;
+            hit.userAgent = userAgent;
+            hit.disposition = contentDisposition;
+            hit.mime = mime;
+            hit.comicPath = comicDir.getAbsolutePath();
+            synchronized (items) { items.add(0, hit); if (items.size() > 30) items.remove(items.size() - 1); }
+            emit();
+            DownloadService.ensureRunning(ctx);
+            pollDm(ctx, id);
         } catch (Exception e) {
             if (cb != null) cb.onError(e.getMessage());
         }
@@ -214,6 +231,21 @@ public final class DownloadCenter {
             p.isTorrentFile = false;
             // simpan drawer target di nama? pakai map terpisah via final
             synchronized (pending) { pending.put(id, p); }
+            // TEPAT: unduhan http ke drawer pun tercatat di sheet.
+            Item hit2 = new Item();
+            hit2.key = "dm:" + id;
+            hit2.name = guess;
+            hit2.kind = "http";
+            hit2.status = "running";
+            hit2.total = -1;
+            hit2.dmId = id;
+            hit2.url = url;
+            hit2.userAgent = userAgent;
+            hit2.comicPath = (drawer.getParentFile() != null ? drawer.getParentFile() : drawer).getAbsolutePath();
+            synchronized (items) { items.add(0, hit2); if (items.size() > 30) items.remove(items.size() - 1); }
+            emit();
+            DownloadService.ensureRunning(ctx);
+            pollDm(ctx, id);
             // tandai target: simpan di tag file .target (sederhana, tepat)
             try {
                 File tag = new File(dst.getAbsolutePath() + ".target");
@@ -256,6 +288,7 @@ public final class DownloadCenter {
             File f = p.tmpFile;
             if (!f.exists()) {
                 // DownloadManager kadang pindah (scoped storage): coba query
+                markDmFinished(downloadId, false, "File tidak ketemu: " + f.getName());
                 if (p.cb != null) p.cb.onError("File tidak ketemu: " + f.getName());
                 return true;
             }
@@ -265,11 +298,13 @@ public final class DownloadCenter {
                 byte[] data = readAll(f);
                 try { f.delete(); } catch (Exception ignored9) {}
                 downloadTorrentContent(ctx, p.url, data, p.comicDir, p.cb);
+                markDmFinished(downloadId, true, "Lanjut via torrent");
                 return true;
             }
             if (low.endsWith(".zip")) {
                 File drawer = unzipToDrawer(f, p.comicDir);
                 try { f.delete(); } catch (Exception ignored10) {}
+                markDmFinished(downloadId, true, null);
                 if (p.cb != null) p.cb.onDone(drawer);
                 return true;
             }
@@ -290,6 +325,7 @@ public final class DownloadCenter {
                     try { f.delete(); } catch (Exception ignored13) {}
                 }
                 if (p.cb != null) p.cb.onDone(targetDrawer);
+                markDmFinished(downloadId, true, null);
                 return true;
             }
             // file tunggal -> bungkus ke laci agar tidak diabaikan gallery
@@ -301,24 +337,44 @@ public final class DownloadCenter {
             if (p.cb != null) p.cb.onDone(drawer);
             return true;
         } catch (Exception e) {
+            markDmFinished(downloadId, false, String.valueOf(e.getMessage()));
             if (p.cb != null) p.cb.onError(e.getMessage());
             return true;
         }
     }
 
+    /** TEPAT: tiap hasil DM menutup Item-nya (sukses/gagal jelas di sheet, bukan "running" selamanya). */
+    private static void markDmFinished(long dmId, boolean ok, String note) {
+        try {
+            Item it = findByDm(dmId);
+            if (it == null) return;
+            it.status = ok ? "done" : "error";
+            if (ok && it.total < 0) it.total = it.done;
+            if (note != null) it.note = note;
+            emit();
+        } catch (Exception ignoredF) {}
+    }
+
     public static void saveBlobBase64(Context ctx, String fileName, String base64, File comicDir, Callback cb) {
         Item bit = new Item();
         try {
-            byte[] data = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+            byte[] data;
+            try {
+                data = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+            } catch (OutOfMemoryError oom) {
+                if (cb != null) cb.onError("Blob terlalu besar untuk RAM, batal aman.");
+                return;
+            }
             bit.key = "blob:" + System.currentTimeMillis();
             bit.name = sanitize(fileName == null || fileName.isEmpty() ? "blob" : fileName);
             bit.kind = "blob";
             bit.status = "running";
             bit.total = data.length;
             bit.done = 0;
-            try {
-                bit.blobData = data.clone();
-            } catch (Exception ignored15) { bit.blobData = data; }
+            // Tanpa clone (2x RAM): simpan referensi saja, dan hanya bila kecil.
+            // Blob besar tidak dipertahankan agar retry tidak menahan puluhan MB.
+            if (data.length <= 8 * 1024 * 1024) bit.blobData = data;
+            else { bit.blobData = null; bit.note = "Besar: tidak disimpan di memori"; }
             bit.comicPath = comicDir.getAbsolutePath();
             synchronized (items) { items.add(0, bit); if (items.size() > 30) items.remove(items.size() - 1); }
             emit();
@@ -391,7 +447,13 @@ public final class DownloadCenter {
                 });
                 return;
             }
-            if ("blob".equals(it.kind) && it.blobData != null) {
+            if ("blob".equals(it.kind) && it.blobData == null) {
+                it.status = "error";
+                it.note = "Data blob sudah dibuang (hemat RAM). Unduh ulang dari halaman.";
+                emit();
+                return;
+            }
+            if ("blob".equals(it.kind)) {
                 it.status = "running";
                 emit();
                 DownloadService.ensureRunning(ctx);

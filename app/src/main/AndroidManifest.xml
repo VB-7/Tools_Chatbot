@@ -11,8 +11,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <application
+        android:hardwareAccelerated="true"
+        android:largeHeap="true"
         android:allowBackup="true"
-        android:icon="@android:mipmap/sym_def_app_icon"
+        android:icon="@drawable/komik_logo"
+        android:roundIcon="@drawable/komik_logo"
         android:label="@string/app_name"
         android:requestLegacyExternalStorage="true"
         android:theme="@style/Theme.Komik"

@@ -83,6 +83,8 @@ public class MainActivity extends AppCompatActivity {
 
     // Mesin AdBlock tepat: 4 ember + whitelist-dulu + $options dihormati
     private final AdBlockEngine adBlock = new AdBlockEngine();
+    // Host halaman terakhir (diisi di UI thread) agar $domain/third-party di intercept tepat.
+    private volatile String lastPageHost = "";
     private static final java.util.Set<String> IMAGE_EXT = new java.util.HashSet<>(java.util.Arrays.asList(
             "jpg", "jpeg", "png", "webp", "gif", "bmp"
     ));
@@ -231,7 +233,26 @@ public class MainActivity extends AppCompatActivity {
         return webStack.get(currentWebIdx);
     }
 
+    private static final int MAX_WEBVIEWS = 4; // batas stack: tiap WebView makan puluhan MB RAM
+
+    private void evictOldWebViews() {
+        try {
+            while (webStack.size() >= MAX_WEBVIEWS) {
+                int drop = -1;
+                for (int i = 0; i < webStack.size(); i++) {
+                    if (i != currentWebIdx) { drop = i; break; }
+                }
+                if (drop < 0) break;
+                WebView gone = webStack.remove(drop);
+                try { webContainer.removeView(gone); } catch (Exception ignoredEv1) {}
+                try { gone.destroy(); } catch (Exception ignoredEv2) {}
+                if (drop < currentWebIdx) currentWebIdx--;
+            }
+        } catch (Exception ignoredEv3) {}
+    }
+
     private void makeWebView(String url) {
+        evictOldWebViews();
         WebView prev = currentWebView();
         if (prev != null) {
             prev.onPause();
@@ -281,18 +302,31 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                String u = request.getUrl().toString();
-                // Tepat: shouldIntercept jalan di thread BG, getUrl() hanya aman di UI thread.
-                // Di sini cek tanpa konteks halaman (first-party) agar tidak false-positive $domain=.
-                if (adBlock.isBlocked(u, null)) {
-                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                try {
+                    String u = request.getUrl().toString();
+                    // data:/blob:/about:/file: jangan disentuh samasekali
+                    // (regex di string base64 raksasa = hang).
+                    if (u == null || !u.regionMatches(true, 0, "http", 0, 4)) {
+                        try { return super.shouldInterceptRequest(view, request); }
+                        catch (Exception ignoredS0) { return null; }
+                    }
+                    // Cek dengan host halaman asli (first-party tepat, $domain/third-party tidak false-positive).
+                    // Tidak boleh meledak: gagal = lolos (halaman tetap jalan).
+                    if (u != null && adBlock.isBlocked(u, lastPageHost)) {
+                        return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                    }
+                } catch (Exception ignoredS) {}
+                try {
+                    return super.shouldInterceptRequest(view, request);
+                } catch (Exception ignoredS2) {
+                    return null;
                 }
-                return super.shouldInterceptRequest(view, request);
             }
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
+                try { lastPageHost = AdBlockEngine.hostOfUrl(url); } catch (Exception ignoredPh1) {}
                 try {
                     if (view == currentWebView() && !inGallery) {
                         progressBar.setVisibility(View.VISIBLE);
@@ -725,11 +759,19 @@ public class MainActivity extends AppCompatActivity {
 
     private boolean isBlocked(String url) {
         // tanpa konteks halaman: anggap first-party (tetap tepat untuk subresource umum)
-        return adBlock.isBlocked(url, null);
+        try {
+            return adBlock.isBlocked(url, null);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private boolean isBlocked(String url, String pageHost) {
-        return adBlock.isBlocked(url, pageHost);
+        try {
+            return adBlock.isBlocked(url, pageHost);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private void injectCosmetic(WebView view) {
@@ -738,13 +780,17 @@ public class MainActivity extends AppCompatActivity {
             if (pageUrl == null) return;
             java.util.List<String> sels = adBlock.cosmeticsFor(pageUrl);
             if (sels.isEmpty()) return;
-            StringBuilder sb = new StringBuilder("(function(){try{var s=[");
-            for (int i = 0; i < sels.size(); i++) {
-                if (i > 0) sb.append(",");
-                sb.append("'").append(sels.get(i).replace("\\", "\\\\").replace("'", "\\'")).append("'");
+            // TEPAT: semua selector dipakai, dipecah per-200 agar injeksi tidak hang/OOM.
+            for (int a = 0; a < sels.size(); a += 200) {
+                int b = Math.min(a + 200, sels.size());
+                StringBuilder sb = new StringBuilder("(function(){try{var s=[");
+                for (int i = a; i < b; i++) {
+                    if (i > a) sb.append(",");
+                    sb.append("'").append(sels.get(i).replace("\\", "\\\\").replace("'", "\\'")).append("'");
+                }
+                sb.append("];s.forEach(function(sel){try{document.querySelectorAll(sel).forEach(function(e){e.style.display='none';});}catch(_){}});}catch(_){}})();");
+                try { view.evaluateJavascript(sb.toString(), null); } catch (Exception ignoredChunk) {}
             }
-            sb.append("];s.forEach(function(sel){try{document.querySelectorAll(sel).forEach(function(e){e.style.display='none';});}catch(_){}});}catch(_){}})();");
-            view.evaluateJavascript(sb.toString(), null);
         } catch (Exception ignored38) {}
     }
 
@@ -1221,10 +1267,37 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         try {
+            if (!inGallery) {
+                WebView cur = currentWebView();
+                if (cur != null) cur.onResume();
+            }
+        } catch (Exception ignoredR0) {}
+        try {
             ensureComicDir();
             refreshGalleryButton();
             if (inGallery) loadGallery();
         } catch (Exception ignored79) {}
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        try {
+            WebView cur = currentWebView();
+            if (cur != null) cur.onPause();
+        } catch (Exception ignoredP) {}
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        try {
+            if (level >= TRIM_MEMORY_MODERATE) {
+                for (WebView wv : webStack) {
+                    try { if (wv != null) wv.clearCache(false); } catch (Exception ignoredM1) {}
+                }
+            }
+        } catch (Exception ignoredM2) {}
     }
 
     @Override

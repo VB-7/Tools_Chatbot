@@ -4,30 +4,46 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <!-- WADAH 1: HEADER -->
-    <LinearLayout
+    <!-- WADAH 1: HEADER ramping, tombol kecil di kanan -->
+    <RelativeLayout
         android:id="@+id/headerBox"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:padding="8dp">
+        android:background="@color/header_bg"
+        android:paddingLeft="8dp"
+        android:paddingRight="8dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp">
 
         <Button
+            xmlns:app="http://schemas.android.com/apk/res-auto"
             android:id="@+id/toggleBtn"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Gallery" />
+            android:layout_height="32dp"
+            android:layout_alignParentEnd="true"
+            android:layout_centerVertical="true"
+            android:background="@drawable/btn_toggle"
+            app:backgroundTint="@null"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:text="Gallery"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp" />
+    </RelativeLayout>
 
-        <ProgressBar
-            android:id="@+id/progressBar"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_gravity="center_vertical"
-            android:max="100"
-            android:visibility="gone" />
-    </LinearLayout>
+    <!-- PROGRESS nyelip antara header dan main: strip tipis -->
+    <ProgressBar
+        android:id="@+id/progressBar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:max="100"
+        android:progressTint="@color/accent"
+        android:progressBackgroundTint="#22FFFFFF"
+        android:visibility="gone" />
 
     <!-- WADAH 2: MAIN (content, swap browser/gallery, titik terakhir dipertahankan) -->
     <FrameLayout

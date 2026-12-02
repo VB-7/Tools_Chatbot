@@ -3,6 +3,7 @@ package com.norvex.komik;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,6 +29,7 @@ public class AdBlockEngine {
         public final Set<String> notDomains = new HashSet<>();
         public boolean thirdParty = false;
         public boolean notThirdParty = false;
+        transient java.util.regex.Pattern compiled = null; // cache regex, dibuat sekali
 
         NetworkRule(String raw, String host, String pattern, String options) {
             this.raw = raw;
@@ -60,12 +62,50 @@ public class AdBlockEngine {
     private static final Pattern HOSTS_FILE = Pattern.compile("^\\s*(0\\.0\\.0\\.0|127\\.0\\.0\\.1|::1)\\s+([^\\s#]+)");
     private static final Pattern PLAIN_DOMAIN = Pattern.compile("^[a-z0-9]([a-z0-9\\-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9\\-]*[a-z0-9])?)+$");
 
-    public void clear() {
+    // Batas anti-OOM: 27 sumber bisa ratusan ribu baris di HP kentang.
+    private static final int MAX_RULES = 60000;
+    private static final int MAX_HOSTS = 40000;
+    private static final int MAX_COSMETICS = 3000;
+    private static final int MAX_SELECTORS_PER_PAGE = 400;
+
+    // Indeks host agar cek per-request tidak muter 60rb rule (berat di halaman gambar).
+    private final Map<String, List<NetworkRule>> rulesByHost = new HashMap<>();
+    private final List<NetworkRule> genericRules = new ArrayList<>();
+    private final Map<String, List<NetworkRule>> whiteByHost = new HashMap<>();
+    private final List<NetworkRule> genericWhite = new ArrayList<>();
+    // Cache vonis per URL+host (ngulang gambar yang sama = hash lookup, bukan scan).
+    private final Map<String, Boolean> verdictCache = new LinkedHashMap<String, Boolean>(512, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Boolean> e) { return size() > 2000; }
+    };
+
+    public synchronized boolean full() {
+        return rules.size() + whitelist.size() >= MAX_RULES
+                || hosts.size() >= MAX_HOSTS
+                || cosmetics.size() >= MAX_COSMETICS;
+    }
+
+    public synchronized void clear() {
         hosts.clear();
         rules.clear();
         whitelist.clear();
         cosmetics.clear();
+        rulesByHost.clear();
+        genericRules.clear();
+        whiteByHost.clear();
+        genericWhite.clear();
+        verdictCache.clear();
         expiresHeader = "";
+    }
+
+    private void indexRule(NetworkRule r, boolean isWhite) {
+        if (r.host.isEmpty()) {
+            if (isWhite) genericWhite.add(r); else genericRules.add(r);
+        } else {
+            Map<String, List<NetworkRule>> idx = isWhite ? whiteByHost : rulesByHost;
+            List<NetworkRule> l = idx.get(r.host);
+            if (l == null) { l = new ArrayList<>(); idx.put(r.host, l); }
+            l.add(r);
+        }
     }
 
     public void addDefaults() {
@@ -82,8 +122,9 @@ public class AdBlockEngine {
         addLine("##.popup-ad");
     }
 
-    public void addLine(String line) {
+    public synchronized void addLine(String line) {
         if (line == null) return;
+        if (full()) return; // ember penuh: sisa baris dilewati (urutan sumber = prioritas)
         String s = line.trim();
         if (s.isEmpty()) return;
         // Komentar + Expires (dipakai mode Auto)
@@ -165,10 +206,16 @@ public class AdBlockEngine {
 
         // Network rule ABP (||domain^, |url|, /regex/, domain/path, * wildcard)
         String host = extractHost(pattern);
+        // Jaring pengaman format asing: pola tanpa host + tanpa penanda ABP
+        // (mis. "*.css", "banner" dari list non-ABP) diabaikan. Tanpa ini satu
+        // baris liar bisa memblokir SEMUA css/gambar situs (situs rusak total).
+        if (host.isEmpty() && !looksLikeAbpNetworkRule(pattern)) return;
         NetworkRule r = new NetworkRule(s, host, pattern, options);
         parseOptions(r, options);
         if (isWhite) whitelist.add(r);
         else rules.add(r);
+        indexRule(r, isWhite);
+        verdictCache.clear();
     }
 
     private void parseOptions(NetworkRule r, String options) {
@@ -185,6 +232,15 @@ public class AdBlockEngine {
                 }
             }
         }
+    }
+
+    /** Pola network tanpa host wajib punya penanda ABP (| / ^ $ : ? #) agar baris asing tidak jadi rule liar. */
+    private static boolean looksLikeAbpNetworkRule(String pattern) {
+        for (int i = 0; i < pattern.length(); i++) {
+            char c = pattern.charAt(i);
+            if (c == '/' || c == '|' || c == '^' || c == '$' || c == ':' || c == '?' || c == '#') return true;
+        }
+        return false;
     }
 
     public static String extractHost(String pattern) {
@@ -264,64 +320,101 @@ public class AdBlockEngine {
         if (p == null || p.isEmpty()) return false;
         // Jalur cepat: cocok host inti
         if (!r.host.isEmpty() && domainMatch(reqHost, r.host)) return true;
-        // Pola ABP penuh: sederhanakan wildcard secara tepat
+        if (p.length() > 512) return false; // pola raksasa: lewati (cegah ReDoS hang)
+        if (url.length() > 8192) return false; // URL raksasa: lewati regex (cegah hang)
+        // Pola ABP penuh: compile sekali lalu pakai ulang (sebelumnya compile per-request = berat)
         try {
-            String t = p;
-            boolean leftAnchor = t.startsWith("|");
-            boolean rightAnchor = t.endsWith("|");
-            if (leftAnchor) t = t.substring(1);
-            if (rightAnchor) t = t.substring(0, t.length() - 1);
-            if (t.startsWith("||")) t = t.substring(2);
-            // ^ = separator, * = wildcard
-            StringBuilder rx = new StringBuilder();
-            for (int i = 0; i < t.length(); i++) {
-                char c = t.charAt(i);
-                if (c == '*') rx.append(".*");
-                else if (c == '^') rx.append("(?:[^a-zA-Z0-9_.%-]|$)");
-                else if ("\\.[]{}()+-?$|".indexOf(c) >= 0) { rx.append('\\'); rx.append(c); }
-                else rx.append(c);
+            java.util.regex.Pattern rx = r.compiled;
+            if (rx == null) {
+                String t = p;
+                boolean leftAnchor = t.startsWith("|");
+                if (leftAnchor) t = t.substring(1);
+                if (t.endsWith("|")) t = t.substring(0, t.length() - 1);
+                if (t.startsWith("||")) t = t.substring(2);
+                // ^ = separator, * = wildcard
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < t.length(); i++) {
+                    char c = t.charAt(i);
+                    if (c == '*') sb.append(".*");
+                    else if (c == '^') sb.append("(?:[^a-zA-Z0-9_.%-]|$)");
+                    else if ("\\.[]{}()+-?$|".indexOf(c) >= 0) { sb.append('\\'); sb.append(c); }
+                    else sb.append(c);
+                }
+                String regex = sb.toString();
+                if (leftAnchor) regex = "^" + regex;
+                // tanpa anchor: contains
+                rx = Pattern.compile(regex);
+                r.compiled = rx;
             }
-            String regex = rx.toString();
-            if (leftAnchor) regex = "^" + regex;
-            // tanpa anchor: contains
-            return Pattern.compile(regex).matcher(url).find();
+            return rx.matcher(url).find();
         } catch (Exception e) {
             return false;
         }
     }
 
     /** Cek tepat: whitelist -> host -> rule. pageHost boleh null (dianggap first-party). */
-    public boolean isBlocked(String url, String pageHost) {
+    private boolean hostBlocked(String reqHost) {
+        if (hosts.contains(reqHost)) return true;
+        int dot = reqHost.indexOf('.');
+        while (dot >= 0 && dot + 1 < reqHost.length()) {
+            if (hosts.contains(reqHost.substring(dot + 1))) return true;
+            dot = reqHost.indexOf('.', dot + 1);
+        }
+        return false;
+    }
+
+    public synchronized boolean isBlocked(String url, String pageHost) {
+        try {
         if (url == null) return false;
+        // data:/blob:/about:/file: jangan disentuh (bukan http, bukan iklan jaringan)
+        if (!url.regionMatches(true, 0, "http", 0, 4)) return false;
+        String ph = pageHost == null ? "" : pageHost.toLowerCase(Locale.US);
+        String key = ph + "\n" + url;
+        Boolean cached = verdictCache.get(key);
+        if (cached != null) return cached.booleanValue();
+        boolean res = isBlockedNoCache(url, ph);
+        verdictCache.put(key, res);
+        return res;
+        } catch (Exception e) {
+            return false; // AdBlock tidak boleh meledak: gagal = lolos
+        }
+    }
+
+    /** Inti cek tanpa cache: whitelist terindeks -> host -> rule terindeks + generik. */
+    private boolean isBlockedNoCache(String url, String ph) {
         String reqHost = hostOfUrl(url);
         if (reqHost.isEmpty()) return false;
         boolean isThird = false;
-        if (pageHost != null && !pageHost.isEmpty()) {
-            String ph = pageHost.toLowerCase(Locale.US);
+        if (!ph.isEmpty()) {
             isThird = !(reqHost.equals(ph) || reqHost.endsWith("." + ph) || ph.endsWith("." + reqHost));
         }
         // 1) whitelist dulu
-        for (NetworkRule w : whitelist) {
-            if (!w.host.isEmpty()) {
-                if (domainMatch(reqHost, w.host) && optionsAllow(w, pageHost, isThird)) return false;
-            } else if (ruleHitsUrl(w, url, reqHost) && optionsAllow(w, pageHost, isThird)) {
-                return false;
-            }
-        }
-        // 1b) whitelist host polos "@@||host^" tanpa pola kompleks sudah di atas (host terisi)
-        // 2) host
-        if (hosts.contains(reqHost)) return true;
-        for (String h : hosts) {
-            if (reqHost.endsWith("." + h)) return true;
-        }
+        if (ruleListHits(whiteByHost, genericWhite, url, reqHost, ph, isThird)) return false;
+        // 2) host: jalan suffix (O(kedalaman), bukan O(isi ember))
+        if (hostBlocked(reqHost)) return true;
         // 3) rule
-        for (NetworkRule r : rules) {
-            if (!optionsAllow(r, pageHost, isThird)) continue;
-            if (!r.host.isEmpty()) {
-                if (domainMatch(reqHost, r.host)) return true;
-            } else if (ruleHitsUrl(r, url, reqHost)) {
-                return true;
+        return ruleListHits(rulesByHost, genericRules, url, reqHost, ph, isThird);
+    }
+
+    /** Cek rule se-host (semua suffix) + generik saja, bukan seluruh ember. */
+    private boolean ruleListHits(Map<String, List<NetworkRule>> idx, List<NetworkRule> generic,
+            String url, String reqHost, String ph, boolean isThird) {
+        String suffix = reqHost;
+        while (true) {
+            List<NetworkRule> l = idx.get(suffix);
+            if (l != null) {
+                for (NetworkRule r : l) {
+                    if (!optionsAllow(r, ph, isThird)) continue;
+                    if (domainMatch(reqHost, r.host)) return true;
+                }
             }
+            int dot = suffix.indexOf('.');
+            if (dot < 0) break;
+            suffix = suffix.substring(dot + 1);
+        }
+        for (NetworkRule r : generic) {
+            if (!optionsAllow(r, ph, isThird)) continue;
+            if (ruleHitsUrl(r, url, reqHost)) return true;
         }
         return false;
     }
@@ -331,33 +424,32 @@ public class AdBlockEngine {
     }
 
     /** Selector kosmetik yang berlaku untuk pageHost (global + domain + subdomain). */
-    public List<String> cosmeticsFor(String pageUrlOrHost) {
+    public synchronized List<String> cosmeticsFor(String pageUrlOrHost) {
         List<String> out = new ArrayList<>();
-        Set<String> exc = new HashSet<>();
-        String host = pageUrlOrHost != null && pageUrlOrHost.contains("://")
-                ? hostOfUrl(pageUrlOrHost) : String.valueOf(pageUrlOrHost).toLowerCase(Locale.US);
-        Map<String, List<Cosmetic>> bySel = new HashMap<>();
-        for (Cosmetic c : cosmetics) {
-            if (c.exception) {
-                if (c.domain.isEmpty() || host.equals(c.domain) || host.endsWith("." + c.domain)) {
-                    exc.add(c.selector);
+        try {
+            Set<String> exc = new HashSet<>();
+            String host = pageUrlOrHost != null && pageUrlOrHost.contains("://")
+                    ? hostOfUrl(pageUrlOrHost) : String.valueOf(pageUrlOrHost).toLowerCase(Locale.US);
+            for (Cosmetic c : cosmetics) {
+                if (c.exception) {
+                    if (c.domain.isEmpty() || host.equals(c.domain) || host.endsWith("." + c.domain)) {
+                        exc.add(c.selector);
+                    }
+                    continue;
                 }
-                continue;
+                boolean applies = c.domain.isEmpty()
+                        || host.equals(c.domain) || host.endsWith("." + c.domain);
+                if (applies) {
+                    out.add(c.selector);
+                    if (out.size() >= MAX_SELECTORS_PER_PAGE) break;
+                }
             }
-            boolean applies = c.domain.isEmpty()
-                    || host.equals(c.domain) || host.endsWith("." + c.domain)
-                    || (!c.domain.isEmpty() && c.domain.startsWith("."));
-            if (applies) {
-                // domain tanpa titik di depan tapi subdomain cocok sudah di atas
-                out.add(c.selector);
-                bySel.put(c.selector, null);
+            if (!exc.isEmpty()) {
+                List<String> filtered = new ArrayList<>();
+                for (String s : out) if (!exc.contains(s)) filtered.add(s);
+                return filtered;
             }
-        }
-        if (!exc.isEmpty()) {
-            List<String> filtered = new ArrayList<>();
-            for (String s : out) if (!exc.contains(s)) filtered.add(s);
-            return filtered;
-        }
+        } catch (Exception e) {}
         return out;
     }
 

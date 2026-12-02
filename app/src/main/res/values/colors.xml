@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="purple_500">#FF6200EE</color>
+    <color name="header_bg">#FF17161C</color>
+    <color name="accent">#FF7C3AED</color>
 </resources>
