@@ -4,6 +4,8 @@ import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -16,7 +18,9 @@ import androidx.viewpager2.widget.ViewPager2;
 
 import java.io.File;
 import java.util.List;
-import java.util.concurrent.Semaphore;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Slider baca komik tepat: ViewPager2 + ZoomImageView, decode sampling anti-OOM,
@@ -27,6 +31,12 @@ public class ImageSliderDialog extends Dialog {
     private final String title;
     private final String drawerKey;
     private final List<File> pages;
+    private ViewPager2 pager;
+    private boolean cleaned = false; // bersih-bubaran cuma sekali (dismiss bisa dipanggil berulang)
+    private Runnable onClosed; // dipanggil saat bubar (pemilik pakai untuk resume WebView)
+
+    /** Daftarkan aksi tambahan saat dialog bubar (aman: tidak menimpa bersih-bubaran). */
+    public void setOnClosedListener(Runnable r) { onClosed = r; }
 
     public ImageSliderDialog(Context ctx, String title, String drawerPath, List<File> pages) {
         super(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
@@ -37,7 +47,7 @@ public class ImageSliderDialog extends Dialog {
         setCanceledOnTouchOutside(false);
 
         TextView pos = findViewById(R.id.posText);
-        ViewPager2 pager = findViewById(R.id.pager);
+        pager = findViewById(R.id.pager);
         Button prev = findViewById(R.id.prevBtn);
         Button next = findViewById(R.id.nextBtn);
         Button close = findViewById(R.id.closeBtn);
@@ -79,12 +89,57 @@ public class ImageSliderDialog extends Dialog {
         paint.run();
     }
 
+    // Bersih saat bubar di dismiss() (BUKAN setOnDismissListener): pemilik menampilkan
+    // dialog lewat showSheet/trackPopup yang MENIMPA listener itu, sehingga bersih-bubaran
+    // versi lama tak pernah jalan -> bitmap + task menumpuk tiap buka-tutup -> lama-lama mati.
+    @Override
+    public void dismiss() {
+        try {
+            if (!cleaned) {
+                cleaned = true;
+                for (PageVH h : liveHolders()) {
+                    try { if (h.task != null) h.task.cancel(true); } catch (Exception ignoredD1) {}
+                    recycleOf(h.image);
+                }
+            }
+        } catch (Exception ignoredD2) {}
+        try { if (onClosed != null) onClosed.run(); } catch (Exception ignoredD3) {}
+        try { super.dismiss(); } catch (Exception ignoredD4) {}
+    }
+
     public ImageSliderDialog(Context ctx, String title, List<File> pages) {
         this(ctx, title, title, pages);
     }
 
-    // Paling 2 decode jalan bareng: fling cepat tidak meledakkan thread + RAM.
-    private static final Semaphore DECODE_SLOTS = new Semaphore(2);
+    // Pool tetap 2 decode bareng (fling cepat = antre, bukan ledak thread);
+    // task dibatalkan saat holder di-rebind/recycle/dismiss agar antre basi tidak menumpuk.
+    private static final ExecutorService DECODE_POOL = Executors.newFixedThreadPool(2);
+
+    private java.util.List<PageVH> liveHolders() {
+        java.util.List<PageVH> out = new java.util.ArrayList<>();
+        try {
+            androidx.recyclerview.widget.RecyclerView rv = (androidx.recyclerview.widget.RecyclerView) pager.getChildAt(0);
+            for (int i = 0; i < rv.getChildCount(); i++) {
+                try {
+                    androidx.recyclerview.widget.RecyclerView.ViewHolder vh = rv.getChildViewHolder(rv.getChildAt(i));
+                    if (vh instanceof PageVH) out.add((PageVH) vh);
+                } catch (Exception ignoredLH) {}
+            }
+        } catch (Exception ignoredLH2) {}
+        return out;
+    }
+
+    /** Recycle bitmap lama yang nempel di view (setImageDrawable(null) saja = bocor native heap). */
+    private static void recycleOf(ZoomImageView iv) {
+        try {
+            Drawable d = iv.getDrawable();
+            iv.setImageDrawable(null);
+            if (d instanceof BitmapDrawable) {
+                Bitmap b = ((BitmapDrawable) d).getBitmap();
+                if (b != null && !b.isRecycled()) b.recycle();
+            }
+        } catch (Exception ignoredRc) {}
+    }
 
     private class PageAdapter extends RecyclerView.Adapter<PageVH> {
         @NonNull
@@ -98,48 +153,47 @@ public class ImageSliderDialog extends Dialog {
         public void onBindViewHolder(@NonNull PageVH h, int position) {
             File f = pages.get(position);
             final String path = f.getAbsolutePath();
-            h.image.setImageDrawable(null);
+            try { if (h.task != null) h.task.cancel(true); } catch (Exception ignoredC0) {}
+            recycleOf(h.image);
             h.image.resetZoom();
             h.image.setTag(path);
-            // Tepat: slider = geser vertikal. Tap bukan navigasi (jangan pindah halaman).
-            h.image.setOnClickListener(v -> {
-                try { v.performClick(); } catch (Exception ignored5) {}
-            });
-            // Decode di thread BG (maks 2 bareng): halaman basi dibuang sebelum/sesudah decode.
-            new Thread(() -> {
+            // Tap bukan navigasi (jangan pindah halaman): SENGAJA tanpa listener.
+            // DILARANG setOnClickListener yang memanggil performClick() di dalamnya
+            // (rekursi onClick->performClick->onClick = StackOverflowError = mati seketika).
+            // Decode di pool BG (maks 2 bareng): hasil basi dibuang + di-recycle.
+            h.task = DECODE_POOL.submit(() -> {
                 try { if (!path.equals(h.image.getTag())) return; } catch (Exception ignoredA) { return; }
-                boolean got = false;
-                try {
-                    DECODE_SLOTS.acquire();
-                    got = true;
-                } catch (InterruptedException ie) { return; }
                 final Bitmap bm;
                 try {
-                    try { if (!path.equals(h.image.getTag())) return; } catch (Exception ignoredB) { return; }
                     bm = decodePage(path);
-                } finally {
-                    if (got) DECODE_SLOTS.release();
+                } catch (OutOfMemoryError oom) {
+                    return;
+                } catch (Exception ignoredDec) {
+                    return;
                 }
+                if (bm == null) return;
                 try {
                     h.image.post(() -> {
                         try {
                             if (!path.equals(h.image.getTag())) {
-                                if (bm != null && !bm.isRecycled()) bm.recycle();
+                                if (!bm.isRecycled()) bm.recycle();
                                 return;
                             }
+                            recycleOf(h.image);
                             h.image.setImageBitmap(bm);
                             h.image.resetZoom();
                         } catch (Exception ignored6) {}
                     });
                 } catch (Exception ignored7) {}
-            }).start();
+            });
         }
 
         @Override
         public void onViewRecycled(@NonNull PageVH h) {
             try {
                 h.image.setTag(null);
-                h.image.setImageDrawable(null);
+                try { if (h.task != null) h.task.cancel(true); } catch (Exception ignoredR1) {}
+                recycleOf(h.image);
             } catch (Exception ignored8) {}
             super.onViewRecycled(h);
         }
@@ -181,6 +235,7 @@ public class ImageSliderDialog extends Dialog {
 
     private static class PageVH extends RecyclerView.ViewHolder {
         final ZoomImageView image;
+        volatile Future<?> task;
         PageVH(View v) {
             super(v);
             image = v.findViewById(R.id.pageImage);

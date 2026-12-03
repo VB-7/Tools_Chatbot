@@ -16,39 +16,43 @@ import java.util.Locale;
 
 /**
  * Update AdBlock otomatis di background. User tidak mengatur apapun.
- * Default: semua 26 sumber nyala, mode Auto (hormat Expires, fallback Harian).
+ * Default: 25 sumber nyala, mode Auto (hormat Expires, fallback Harian).
+ * Urutan = prioritas (riset isi 2026-12-03): ABPindo dulu (target Indonesia),
+ * lalu general, kosmetik utama lebih awal (jatah kosmetik per sumber kecil),
+ * hosts, privasi/malware, anti-adblock, regional, raksasa generik (OISD)
+ * paling akhir sebagai backfill. UBOAnnoyances DIBUANG (isinya cuma
+ * !#include, 0 aturan; liputan setara via Fanboy+AdGuard Annoyances).
  */
 public final class AdBlockUpdater {
 
     private AdBlockUpdater() {}
 
     public static final List<String> SOURCES = Arrays.asList(
+            "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt",
             "https://easylist.to/easylist/easylist.txt",
-            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
-            "https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt",
             "https://easylist.to/easylist/easyprivacy.txt",
-            "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext",
-            "https://raw.githubusercontent.com/reek/anti-adblock-killer/master/anti-adblock-killer-filters.txt",
-            "https://easylist-downloads.adblockplus.org/antiadblockfilters.txt",
+            "https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
+            "https://filters.adtidy.org/extension/ublock/filters/14.txt",
+            "https://secure.fanboy.co.nz/fanboy-annoyance.txt",
+            "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
+            "https://raw.githubusercontent.com/bogachenko/fuckfuckadblock/master/fuckfuckadblock.txt",
+            "https://secure.fanboy.co.nz/fanboy-indian.txt",
             "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt",
             "https://filters.adtidy.org/extension/ublock/filters/11.txt",
+            "https://raw.githubusercontent.com/reek/anti-adblock-killer/master/anti-adblock-killer-filters.txt",
+            "https://easylist-downloads.adblockplus.org/antiadblockfilters.txt",
             "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt",
             "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
             "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/resource-abuse.txt",
             "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-online.txt",
-            "https://filters.adtidy.org/extension/ublock/filters/14.txt",
-            "https://secure.fanboy.co.nz/fanboy-annoyance.txt",
-            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances.txt",
-            "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
+            "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext",
+            "https://pgl.yoyo.org/as/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext",
             "https://badmojr.github.io/1Hosts/Lite/hosts.txt",
-            "https://secure.fanboy.co.nz/fanboy-indian.txt",
             "https://filters.adtidy.org/windows/filters/13.txt?id=13",
-            "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt",
             "https://filters.adtidy.org/windows/filters/1.txt?id=1",
             "https://easylist-downloads.adblockplus.org/easylistgermany.txt",
-            "https://abp.oisd.nl",
-            "https://raw.githubusercontent.com/bogachenko/fuckfuckadblock/master/fuckfuckadblock.txt",
-            "https://pgl.yoyo.org/as/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext"
+            "https://abp.oisd.nl"
     );
 
     private static File cacheDir(Context ctx) {
@@ -119,15 +123,17 @@ public final class AdBlockUpdater {
     public static void refreshInBackground(Context ctx, AdBlockEngine engine, Runnable onDone) {
         new Thread(() -> {
             try {
+                // Mulai bersih: tanpa ini refresh kedua menumpuk duplikat di list (bukan Set).
+                try { engine.clear(); engine.addDefaults(); } catch (Exception ignoredC) {}
                 File dir = cacheDir(ctx);
                 SharedPreferences sp = prefs(ctx);
                 long now = System.currentTimeMillis();
                 boolean changed = false;
                 for (int i = 0; i < SOURCES.size(); i++) {
                     String url = SOURCES.get(i);
-                    String key = "next_" + i;
+                    String key = "next2_" + i;
                     long next = sp.getLong(key, 0);
-                    File cf = new File(dir, "list_" + i + ".txt");
+                    File cf = new File(dir, "list2_" + i + ".txt");
                     byte[] data = null;
                     boolean useCache = cf.exists() && now < next;
                     if (useCache) {
@@ -179,6 +185,7 @@ public final class AdBlockUpdater {
                     }
                     if (data == null) continue;
                     if (engine.full()) break; // ember penuh: sisa sumber dilewati (hemat RAM)
+                    engine.startSource(); // jatah adil per sumber mulai di sini
                     try {
                         String txt = new String(data, "UTF-8");
                         // parse per-baris tanpa split boros (hemat transient RAM)

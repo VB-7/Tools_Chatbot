@@ -23,6 +23,7 @@ import android.webkit.JsResult;
 import android.webkit.DownloadListener;
 import android.webkit.URLUtil;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -71,6 +72,8 @@ public class MainActivity extends AppCompatActivity {
     private final List<File> galleryDirStack = new ArrayList<>();
     private int galleryScroll = 0;
     private boolean inGallery = false;
+    private int galleryGen = 0; // versi muat gallery: post basi dibuang
+    private volatile boolean drawersCache = false; // hitung di BG, bukan UI thread
 
     // Logika dasar UI/UX: keyboard -> pop-up -> stack (semua silent)
     private FrameLayout fullscreenContainer;
@@ -272,6 +275,10 @@ public class MainActivity extends AppCompatActivity {
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setSupportMultipleWindows(true);
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         s.setMediaPlaybackRequiresUserGesture(false);
@@ -283,7 +290,19 @@ public class MainActivity extends AppCompatActivity {
                 String u = request.getUrl().toString();
                 boolean mainFrame = true;
                 try { mainFrame = request.isForMainFrame(); } catch (Exception ignored7) {}
-                if (isBlocked(u, pageHostOf(view))) return true; // blockedTap: tetap di url sekarang
+                // Navigasi utama ke host tepercaya JANGAN PERNAH diblokir diam-diam (false-positive = tap mati).
+                if (mainFrame && isTrustedUrl(u)) return false;
+                if (isBlocked(u, pageHostOf(view))) {
+                    // Dulu diam total: tombol (mis. konfirmasi gate umur) terasa mati.
+                    // Kini beri tahu singkat agar jelas diblokir AdBlock, bukan rusak.
+                    if (mainFrame) {
+                        try {
+                            android.widget.Toast.makeText(MainActivity.this,
+                                    "Diblokir AdBlock", android.widget.Toast.LENGTH_SHORT).show();
+                        } catch (Exception ignoredBT) {}
+                    }
+                    return true; // blockedTap: tetap di url sekarang
+                }
                 if (mainFrame && !isTrustedUrl(u)) {
                     // asing + lolos pencegat -> anggap iklan: dialog bawah, stay dulu
                     final WebView fv = view;
@@ -309,6 +328,14 @@ public class MainActivity extends AppCompatActivity {
                     if (u == null || !u.regionMatches(true, 0, "http", 0, 4)) {
                         try { return super.shouldInterceptRequest(view, request); }
                         catch (Exception ignoredS0) { return null; }
+                    }
+                    // Dokumen utama JANGAN PERNAH diblokir di sini: respons kosong = halaman putih.
+                    // Navigasi utama ditangani shouldOverrideUrlLoading (boleh/tolak + dialog).
+                    boolean mainFrame = false;
+                    try { mainFrame = request.isForMainFrame(); } catch (Exception ignoredMF) {}
+                    if (mainFrame) {
+                        try { return super.shouldInterceptRequest(view, request); }
+                        catch (Exception ignoredMF2) { return null; }
                     }
                     // Cek dengan host halaman asli (first-party tepat, $domain/third-party tidak false-positive).
                     // Tidak boleh meledak: gagal = lolos (halaman tetap jalan).
@@ -344,6 +371,105 @@ public class MainActivity extends AppCompatActivity {
                 } catch (Exception ignored10) {}
                 injectCosmetic(view);
             }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                // Gagal muat dokumen utama (mis. offline/DNS): jangan diam putih — beri tahu + matikan progres.
+                try {
+                    boolean mainFrame = false;
+                    try { mainFrame = request.isForMainFrame(); } catch (Exception ignoredE0) {}
+                    if (mainFrame && view == currentWebView() && !inGallery) {
+                        progressBar.setVisibility(View.GONE);
+                        String desc = "";
+                        try { desc = String.valueOf(error.getDescription()); } catch (Exception ignoredE1) {}
+                        android.widget.Toast.makeText(MainActivity.this, "Gagal muat: " + desc, android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Exception ignoredE2) {}
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+                try {
+                    boolean mainFrame = false;
+                    try { mainFrame = request.isForMainFrame(); } catch (Exception ignoredH0) {}
+                    if (mainFrame && view == currentWebView() && !inGallery) {
+                        progressBar.setVisibility(View.GONE);
+                    }
+                } catch (Exception ignoredH1) {}
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, final android.webkit.SslErrorHandler handler,
+                    android.net.http.SslError error) {
+                // Dulu: tanpa override = batal diam-diam (halaman/gate mati tanpa sebab).
+                // Kini: tanya user sekali (lanjut atau batal).
+                try {
+                    String host = "";
+                    try { host = AdBlockEngine.hostOfUrl(view.getUrl()); } catch (Exception ignoredS1) {}
+                    final String fHost = host;
+                    android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Sertifikat bermasalah")
+                            .setMessage((fHost.isEmpty() ? "" : fHost + "\n")
+                                    + "Sertifikat tidak valid. Lanjut hanya bila yakin.")
+                            .setPositiveButton("Lanjut", (di, w) -> {
+                                try { handler.proceed(); } catch (Exception ignoredS2) {}
+                            })
+                            .setNegativeButton("Batal", (di, w) -> {
+                                try { handler.cancel(); } catch (Exception ignoredS3) {}
+                            })
+                            .setOnCancelListener(di -> {
+                                try { handler.cancel(); } catch (Exception ignoredS4) {}
+                            })
+                            .create();
+                    trackPopup(d);
+                    d.show();
+                } catch (Exception ignoredS5) {
+                    try { handler.cancel(); } catch (Exception ignoredS6) {}
+                }
+            }
+
+            @Override
+            public void onReceivedHttpAuthRequest(WebView view,
+                    final android.webkit.HttpAuthHandler handler, String host, String realm) {
+                // Dulu: tanpa override = auth tak pernah diminta (gate berbasis auth diam).
+                try {
+                    final android.widget.LinearLayout box =
+                            new android.widget.LinearLayout(MainActivity.this);
+                    box.setOrientation(android.widget.LinearLayout.VERTICAL);
+                    final android.widget.EditText user =
+                            new android.widget.EditText(MainActivity.this);
+                    user.setHint("Nama");
+                    final android.widget.EditText pass =
+                            new android.widget.EditText(MainActivity.this);
+                    pass.setHint("Sandi");
+                    try {
+                        pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                    } catch (Exception ignoredA0) {}
+                    box.addView(user);
+                    box.addView(pass);
+                    android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Masuk: " + host)
+                            .setView(box)
+                            .setPositiveButton(android.R.string.ok, (di, w) -> {
+                                try {
+                                    handler.proceed(user.getText().toString(),
+                                            pass.getText().toString());
+                                } catch (Exception ignoredA1) {}
+                            })
+                            .setNegativeButton(android.R.string.cancel, (di, w) -> {
+                                try { handler.cancel(); } catch (Exception ignoredA2) {}
+                            })
+                            .setOnCancelListener(di -> {
+                                try { handler.cancel(); } catch (Exception ignoredA3) {}
+                            })
+                            .create();
+                    trackPopup(d);
+                    d.show();
+                } catch (Exception ignoredA4) {
+                    try { handler.cancel(); } catch (Exception ignoredA5) {}
+                }
+            }
         });
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -375,42 +501,19 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
-                android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this)
-                        .setMessage(message)
-                        .setPositiveButton(android.R.string.ok, (di, w) -> result.confirm())
-                        .setOnCancelListener(di -> result.cancel())
-                        .create();
-                trackPopup(d);
-                d.show();
+                showJsAlertDialog(message, result);
                 return true;
             }
 
             @Override
             public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
-                android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this)
-                        .setMessage(message)
-                        .setPositiveButton(android.R.string.ok, (di, w) -> result.confirm())
-                        .setNegativeButton(android.R.string.cancel, (di, w) -> result.cancel())
-                        .setOnCancelListener(di -> result.cancel())
-                        .create();
-                trackPopup(d);
-                d.show();
+                showJsConfirmDialog(message, result);
                 return true;
             }
 
             @Override
             public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, JsPromptResult result) {
-                final android.widget.EditText input = new android.widget.EditText(MainActivity.this);
-                input.setText(defaultValue);
-                android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this)
-                        .setMessage(message)
-                        .setView(input)
-                        .setPositiveButton(android.R.string.ok, (di, w) -> result.confirm(input.getText().toString()))
-                        .setNegativeButton(android.R.string.cancel, (di, w) -> result.cancel())
-                        .setOnCancelListener(di -> result.cancel())
-                        .create();
-                trackPopup(d);
-                d.show();
+                showJsPromptDialog(message, defaultValue, result);
                 return true;
             }
 
@@ -420,12 +523,38 @@ public class MainActivity extends AppCompatActivity {
                 // kalau iklan -> abaikan (tidak masuk stack, tetap di titik terakhir).
                 try {
                     WebView temp = createWebView();
+                    // Bayangan juga butuh dialog JS: gate/syarat yang dibuka via
+                    // window.open sering memvonis lewat confirm(); tanpa ini = diam.
+                    temp.setWebChromeClient(new WebChromeClient() {
+                        @Override
+                        public boolean onJsAlert(WebView v, String url, String message, JsResult result) {
+                            showJsAlertDialog(message, result);
+                            return true;
+                        }
+
+                        @Override
+                        public boolean onJsConfirm(WebView v, String url, String message, JsResult result) {
+                            showJsConfirmDialog(message, result);
+                            return true;
+                        }
+
+                        @Override
+                        public boolean onJsPrompt(WebView v, String url, String message,
+                                String defaultValue, JsPromptResult result) {
+                            showJsPromptDialog(message, defaultValue, result);
+                            return true;
+                        }
+                    });
                     temp.setWebViewClient(new WebViewClient() {
                         @Override
                         public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
                             String u = request.getUrl().toString();
                             if (isBlocked(u, pageHostOf(view))) {
                                 try { v.destroy(); } catch (Exception ignored14) {}
+                                try {
+                                    android.widget.Toast.makeText(MainActivity.this,
+                                            "Diblokir AdBlock", android.widget.Toast.LENGTH_SHORT).show();
+                                } catch (Exception ignoredBT2) {}
                                 return true; // iklan diabaikan
                             }
                             if (!isTrustedUrl(u)) {
@@ -580,12 +709,20 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void refreshGalleryButton() {
-        // tombol Gallery mati bila tidak ada laci setelah /N_Comic/
-        // saat di gallery, tombol bernama Browser -> selalu hidup (jalan pulang)
-        try {
-            if (!inGallery) toggleBtn.setEnabled(hasDrawers());
-            else toggleBtn.setEnabled(true);
-        } catch (Exception ignored28) {}
+        // hasDrawers() = I/O disk: JANGAN di UI thread (sumber kaku). Hitung di BG.
+        final boolean gal = inGallery;
+        new Thread(() -> {
+            boolean h = false;
+            try { h = hasDrawers(); } catch (Exception ignored28a) {}
+            drawersCache = h;
+            final boolean fh = h;
+            runOnUiThread(() -> {
+                try {
+                    if (!gal) toggleBtn.setEnabled(fh);
+                    else toggleBtn.setEnabled(true);
+                } catch (Exception ignored28) {}
+            });
+        }).start();
     }
 
     private void showGallery() {
@@ -624,22 +761,38 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void loadGallery() {
-        // hanya laci (folder), file gambar + file luar folder diabaikan
-        List<String> names = new ArrayList<>();
-        try {
-            File d = galleryDirStack.get(galleryDirStack.size() - 1);
-            File[] subs = d.listFiles(File::isDirectory);
-            if (subs != null) {
-                Arrays.sort(subs, NaturalOrder.BY_NAME);
-                for (File f : subs) {
-                    if (f.getName().startsWith(".")) continue;
-                    names.add(f.getName());
+        // I/O + sort di BG (sumber kaku bila ratusan laci); post basi dibuang via galleryGen.
+        final int gen = ++galleryGen;
+        File startDir = null;
+        try { startDir = galleryDirStack.get(galleryDirStack.size() - 1); } catch (Exception ignored29a) { return; }
+        final File dir = startDir;
+        final int scroll = galleryScroll;
+        new Thread(() -> {
+            List<String> names = new ArrayList<>();
+            try {
+                File[] subs = dir.listFiles(File::isDirectory);
+                if (subs != null) {
+                    Arrays.sort(subs, NaturalOrder.BY_NAME);
+                    for (File f : subs) {
+                        if (f.getName().startsWith(".")) continue;
+                        names.add(f.getName());
+                    }
                 }
-            }
-        } catch (Exception ignored29) {}
-        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, names);
-        galleryList.setAdapter(ad);
-        try { galleryList.setSelection(galleryScroll); } catch (Exception ignored30) {}
+            } catch (Exception ignored29) {}
+            final List<String> out = names;
+            runOnUiThread(() -> {
+                try {
+                    if (gen != galleryGen) return; // sudah ada muat yang lebih baru
+                    File cur;
+                    try { cur = galleryDirStack.get(galleryDirStack.size() - 1); }
+                    catch (Exception ignored29b) { return; }
+                    if (!cur.equals(dir)) return; // user sudah pindah laci
+                    ArrayAdapter<String> ad = new ArrayAdapter<>(MainActivity.this, android.R.layout.simple_list_item_1, out);
+                    galleryList.setAdapter(ad);
+                    try { galleryList.setSelection(scroll); } catch (Exception ignored30) {}
+                } catch (Exception ignored29c) {}
+            });
+        }).start();
     }
 
     private List<File> listImages(File dir) {
@@ -663,7 +816,19 @@ public class MainActivity extends AppCompatActivity {
 
     private void openImageSlider(String title, File dir, List<File> imgs) {
         try {
+            // Hemat RAM selama baca: semua WebView dijeda + timer global dijeda.
+            // Tanpa ini tumpukan WebView di belakang slider tetap jalan (JS/animasi)
+            // dan ikut makan memori sampai LMK menutup aplikasi saat baca lama.
+            try {
+                for (WebView wv : webStack) {
+                    try { if (wv != null) wv.onPause(); } catch (Exception ignoredP1) {}
+                }
+                try { WebView.pauseTimers(); } catch (Exception ignoredP2) {}
+            } catch (Exception ignoredP3) {}
             ImageSliderDialog d = new ImageSliderDialog(this, title, dir.getAbsolutePath(), imgs);
+            d.setOnClosedListener(() -> {
+                try { WebView.resumeTimers(); } catch (Exception ignoredP4) {}
+            });
             showSheet(d);
         } catch (Exception ignored32) {}
     }
@@ -781,12 +946,13 @@ public class MainActivity extends AppCompatActivity {
             java.util.List<String> sels = adBlock.cosmeticsFor(pageUrl);
             if (sels.isEmpty()) return;
             // TEPAT: semua selector dipakai, dipecah per-200 agar injeksi tidak hang/OOM.
-            for (int a = 0; a < sels.size(); a += 200) {
+            // KAKU: batasi 6 chunk (1200 selector) per halaman agar UI tidak beku di evaluateJavascript.
+            for (int a = 0, nChunk = 0; a < sels.size() && nChunk < 6; a += 200, nChunk++) {
                 int b = Math.min(a + 200, sels.size());
                 StringBuilder sb = new StringBuilder("(function(){try{var s=[");
                 for (int i = a; i < b; i++) {
                     if (i > a) sb.append(",");
-                    sb.append("'").append(sels.get(i).replace("\\", "\\\\").replace("'", "\\'")).append("'");
+                    sb.append("'").append(sels.get(i).replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").replace("\r", "")).append("'");
                 }
                 sb.append("];s.forEach(function(sel){try{document.querySelectorAll(sel).forEach(function(e){e.style.display='none';});}catch(_){}});}catch(_){}})();");
                 try { view.evaluateJavascript(sb.toString(), null); } catch (Exception ignoredChunk) {}
@@ -806,6 +972,50 @@ public class MainActivity extends AppCompatActivity {
     private void showSheet(Dialog d) {
         trackPopup(d);
         try { d.show(); } catch (Exception ignored40) {}
+    }
+
+    // ---- Dialog JS (dipakai WebView utama + bayangan window.open: popup gate
+    // umur/syarat situs sering hidup di window baru; tanpa ini confirm-nya diam) ----
+
+    private void showJsAlertDialog(String message, final JsResult result) {
+        try {
+            android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this)
+                    .setMessage(message)
+                    .setPositiveButton(android.R.string.ok, (di, w) -> result.confirm())
+                    .setOnCancelListener(di -> result.cancel())
+                    .create();
+            trackPopup(d);
+            d.show();
+        } catch (Exception ignoredJa) { try { result.confirm(); } catch (Exception ignoredJa2) {} }
+    }
+
+    private void showJsConfirmDialog(String message, final JsResult result) {
+        try {
+            android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this)
+                    .setMessage(message)
+                    .setPositiveButton(android.R.string.ok, (di, w) -> result.confirm())
+                    .setNegativeButton(android.R.string.cancel, (di, w) -> result.cancel())
+                    .setOnCancelListener(di -> result.cancel())
+                    .create();
+            trackPopup(d);
+            d.show();
+        } catch (Exception ignoredJc) { try { result.cancel(); } catch (Exception ignoredJc2) {} }
+    }
+
+    private void showJsPromptDialog(String message, String defaultValue, final JsPromptResult result) {
+        try {
+            final android.widget.EditText input = new android.widget.EditText(MainActivity.this);
+            input.setText(defaultValue);
+            android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this)
+                    .setMessage(message)
+                    .setView(input)
+                    .setPositiveButton(android.R.string.ok, (di, w) -> result.confirm(input.getText().toString()))
+                    .setNegativeButton(android.R.string.cancel, (di, w) -> result.cancel())
+                    .setOnCancelListener(di -> result.cancel())
+                    .create();
+            trackPopup(d);
+            d.show();
+        } catch (Exception ignoredJp) { try { result.cancel(); } catch (Exception ignoredJp2) {} }
     }
 
     private boolean closeTopPopupIfShown() {
@@ -884,6 +1094,7 @@ public class MainActivity extends AppCompatActivity {
             if (b.exists()) {
                 String t = readAllText(b);
                 synchronized (adBlock) {
+                    adBlock.startSource();
                     for (String line : t.split("\\r?\\n")) {
                         if (!line.trim().isEmpty()) adBlock.addLine(line.trim());
                     }

@@ -62,11 +62,17 @@ public class AdBlockEngine {
     private static final Pattern HOSTS_FILE = Pattern.compile("^\\s*(0\\.0\\.0\\.0|127\\.0\\.0\\.1|::1)\\s+([^\\s#]+)");
     private static final Pattern PLAIN_DOMAIN = Pattern.compile("^[a-z0-9]([a-z0-9\\-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9\\-]*[a-z0-9])?)+$");
 
-    // Batas anti-OOM: 27 sumber bisa ratusan ribu baris di HP kentang.
+    // Batas anti-OOM: ratusan ribu baris di HP kentang.
     private static final int MAX_RULES = 60000;
     private static final int MAX_HOSTS = 40000;
-    private static final int MAX_COSMETICS = 3000;
-    private static final int MAX_SELECTORS_PER_PAGE = 400;
+    private static final int MAX_COSMETICS = 6000;
+    private static final int MAX_SELECTORS_PER_PAGE = 1200; // selaras injeksi 6 chunk x 200
+    // Jatah adil per sumber: raksasa (EasyList 54k, OISD 212k) tidak boleh
+    // menelan seluruh ember sampai sumber lain (ABPindo, hosts, unbreak)
+    // tak kebagian (pelajaran 2026-12-03: dulu hanya EasyList yg ke-load).
+    private static final int PER_SOURCE_RULES = 8000; // rules + whitelist
+    private static final int PER_SOURCE_HOSTS = 20000;
+    private static final int PER_SOURCE_COSMETIC = 400;
 
     // Indeks host agar cek per-request tidak muter 60rb rule (berat di halaman gambar).
     private final Map<String, List<NetworkRule>> rulesByHost = new HashMap<>();
@@ -84,6 +90,18 @@ public class AdBlockEngine {
                 || cosmetics.size() >= MAX_COSMETICS;
     }
 
+    // Jatah sumber sedang berjalan (di-reset tiap ganti sumber via startSource).
+    private int srcRules = 0;
+    private int srcHosts = 0;
+    private int srcCosmetic = 0;
+
+    /** Panggil tiap ganti sumber agar jatah adil per sumber berlaku. */
+    public synchronized void startSource() {
+        srcRules = 0;
+        srcHosts = 0;
+        srcCosmetic = 0;
+    }
+
     public synchronized void clear() {
         hosts.clear();
         rules.clear();
@@ -94,6 +112,9 @@ public class AdBlockEngine {
         whiteByHost.clear();
         genericWhite.clear();
         verdictCache.clear();
+        srcRules = 0;
+        srcHosts = 0;
+        srcCosmetic = 0;
         expiresHeader = "";
     }
 
@@ -144,7 +165,12 @@ public class AdBlockEngine {
         if (atIdx >= 0) {
             String dom = s.substring(0, atIdx).trim().toLowerCase(Locale.US);
             String sel = s.substring(atIdx + 3).trim();
-            if (!sel.isEmpty()) cosmetics.add(new Cosmetic(s, dom, sel, true));
+            if (sel.startsWith("+js(")) return; // scriptlet, bukan CSS
+            if (!sel.isEmpty()) {
+                if (srcCosmetic >= PER_SOURCE_COSMETIC) return;
+                cosmetics.add(new Cosmetic(s, dom, sel, true));
+                srcCosmetic++;
+            }
             return;
         }
         // Cosmetic: domain##selector / ##selector global / domain#?# / domain#.# (extended -> sederhanakan jadi cosmetic)
@@ -152,22 +178,32 @@ public class AdBlockEngine {
         if (hashIdx >= 0) {
             String dom = s.substring(0, hashIdx).trim().toLowerCase(Locale.US);
             String sel = s.substring(hashIdx + 2).trim();
+            if (sel.startsWith("+js(")) return; // scriptlet (ribuan baris di uBO/AdGuard), bukan CSS
             // buang $options kosmetik bila ada? simpan mentah, injeksi hanya selector murni
             int dol = sel.indexOf(" $");
             if (dol > 0) sel = sel.substring(0, dol).trim();
-            if (!sel.isEmpty()) cosmetics.add(new Cosmetic(s, dom, sel, false));
+            if (!sel.isEmpty()) {
+                if (srcCosmetic >= PER_SOURCE_COSMETIC) return;
+                cosmetics.add(new Cosmetic(s, dom, sel, false));
+                srcCosmetic++;
+            }
             return;
         }
         // Extended cosmetic kasar (#?#, #.#, ##+js) -> ambil selector setelahnya bila masih CSS
         if (s.contains("#?#") || s.contains("#.#")) {
             String[] parts = s.split("#[?.]#[+ ]?", 2);
             if (parts.length == 2 && !parts[1].trim().isEmpty()) {
+                if (parts[1].trim().startsWith("+js(")) return; // scriptlet
+                if (srcCosmetic >= PER_SOURCE_COSMETIC) return;
                 cosmetics.add(new Cosmetic(s, parts[0].trim().toLowerCase(Locale.US), parts[1].trim(), false));
+                srcCosmetic++;
                 return;
             }
             return; // +js / scriptlet murni bukan CSS -> abaikan di ember cosmetic
         }
         if (s.contains("+js(")) return; // scriptlet, bukan tugas engine ini
+        if (s.contains("#$#")) return; // snippet ABP (butuh eksekusi JS) -> bukan tugas engine.
+            // JANGAN dibiarkan jadi network rule: host-nya cocok lalu seluruh domain diblokir (false-positive).
 
         boolean isWhite = s.startsWith("@@");
         String body = isWhite ? s.substring(2) : s;
@@ -188,8 +224,15 @@ public class AdBlockEngine {
         if (hm.find()) {
             String h = hm.group(2).trim().toLowerCase(Locale.US);
             if (!h.isEmpty() && !h.equals("localhost") && !h.contains(" ")) {
-                if (isWhite) whitelist.add(new NetworkRule(s, h, h, options));
-                else hosts.add(h);
+                if (isWhite) {
+                    if (srcRules >= PER_SOURCE_RULES) return;
+                    whitelist.add(new NetworkRule(s, h, h, options));
+                    srcRules++;
+                } else {
+                    if (srcHosts >= PER_SOURCE_HOSTS) return;
+                    hosts.add(h);
+                    srcHosts++;
+                }
             }
             return;
         }
@@ -199,8 +242,15 @@ public class AdBlockEngine {
         String low = pattern.toLowerCase(Locale.US);
         if (!low.contains("/") && !low.contains("*") && !low.contains("^") && !low.contains("|")
                 && PLAIN_DOMAIN.matcher(low).matches()) {
-            if (isWhite) whitelist.add(new NetworkRule(s, low, low, options));
-            else hosts.add(low);
+            if (isWhite) {
+                if (srcRules >= PER_SOURCE_RULES) return;
+                whitelist.add(new NetworkRule(s, low, low, options));
+                srcRules++;
+            } else {
+                if (srcHosts >= PER_SOURCE_HOSTS) return;
+                hosts.add(low);
+                srcHosts++;
+            }
             return;
         }
 
@@ -210,10 +260,12 @@ public class AdBlockEngine {
         // (mis. "*.css", "banner" dari list non-ABP) diabaikan. Tanpa ini satu
         // baris liar bisa memblokir SEMUA css/gambar situs (situs rusak total).
         if (host.isEmpty() && !looksLikeAbpNetworkRule(pattern)) return;
+        if (srcRules >= PER_SOURCE_RULES) return;
         NetworkRule r = new NetworkRule(s, host, pattern, options);
         parseOptions(r, options);
         if (isWhite) whitelist.add(r);
         else rules.add(r);
+        srcRules++;
         indexRule(r, isWhite);
         verdictCache.clear();
     }
