@@ -821,13 +821,20 @@ public class MainActivity extends AppCompatActivity {
             // dan ikut makan memori sampai LMK menutup aplikasi saat baca lama.
             try {
                 for (WebView wv : webStack) {
-                    try { if (wv != null) wv.onPause(); } catch (Exception ignoredP1) {}
+                    try {
+                        if (wv == null) continue;
+                        wv.onPause();
+                        wv.pauseTimers(); // instance (berlaku global): jeda timer semua WebView
+                    } catch (Exception ignoredP1) {}
                 }
-                try { WebView.pauseTimers(); } catch (Exception ignoredP2) {}
             } catch (Exception ignoredP3) {}
             ImageSliderDialog d = new ImageSliderDialog(this, title, dir.getAbsolutePath(), imgs);
             d.setOnClosedListener(() -> {
-                try { WebView.resumeTimers(); } catch (Exception ignoredP4) {}
+                try {
+                    for (WebView wv : webStack) {
+                        try { if (wv != null) wv.resumeTimers(); } catch (Exception ignoredP4) {}
+                    }
+                } catch (Exception ignoredP5) {}
             });
             showSheet(d);
         } catch (Exception ignored32) {}
