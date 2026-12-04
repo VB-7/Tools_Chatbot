@@ -283,6 +283,14 @@ public class MainActivity extends AppCompatActivity {
         s.setDisplayZoomControls(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         CookieManager.getInstance().setAcceptCookie(true);
+        // Samakan UA dengan Chrome mobile: satu-satunya sidik beda aplikasi vs browser
+        // adalah token "Version/4.0" — sebagian pelindung bot memperlakukan WebView beda.
+        try {
+            String ua0 = s.getUserAgentString();
+            if (ua0 != null && ua0.contains("Version/4.0")) {
+                s.setUserAgentString(ua0.replace("Version/4.0 ", ""));
+            }
+        } catch (Exception ignoredUA) {}
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -394,8 +402,84 @@ public class MainActivity extends AppCompatActivity {
                     try { mainFrame = request.isForMainFrame(); } catch (Exception ignoredH0) {}
                     if (mainFrame && view == currentWebView() && !inGallery) {
                         progressBar.setVisibility(View.GONE);
+                        // Error HTTP (500 dsb) = server SITUS yang rusak, bukan aplikasi.
+                        // Beri tahu singkat agar user tak mengira aplikasi/tombol rusak — jangan diam.
+                        int sc = 0;
+                        try { sc = errorResponse.getStatusCode(); } catch (Exception ignoredH2) {}
+                        try {
+                            android.widget.Toast.makeText(MainActivity.this,
+                                    sc > 0 ? "Server situs error (" + sc + ")" : "Server situs error",
+                                    android.widget.Toast.LENGTH_SHORT).show();
+                        } catch (Exception ignoredH3) {}
+                        // Halaman error situs hanya punya tombol situs — bila server tetap error,
+                        // tap itu balik ke situ lagi = "nyangkut". Sediakan jalan keluar level
+                        // aplikasi: muat ulang / buka di browser luar.
+                        try {
+                            final WebView fv2 = view;
+                            String furl0 = "";
+                            try { furl0 = view.getUrl(); } catch (Exception ignoredH4) {}
+                            final String ffurl = furl0 == null ? "" : furl0;
+                            final int fsc = sc;
+                            android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("Halaman gagal dimuat" + (fsc > 0 ? " (" + fsc + ")" : ""))
+                                    .setMessage((ffurl.isEmpty() ? "" : ffurl + "\n\n")
+                                            + "Server situs mengembalikan error. Ini dari situsnya, bukan aplikasi. Muat ulang atau buka di browser luar.")
+                                    .setPositiveButton("Muat ulang", (di, w) -> {
+                                        try { fv2.reload(); } catch (Exception ignoredH5) {}
+                                    })
+                                    .setNeutralButton("Browser luar", (di, w) -> {
+                                        try {
+                                            android.content.Intent it = new android.content.Intent(
+                                                    android.content.Intent.ACTION_VIEW,
+                                                    android.net.Uri.parse(ffurl));
+                                            startActivity(it);
+                                        } catch (Exception ignoredH6) {}
+                                    })
+                                    .setNegativeButton("Tutup", null)
+                                    .create();
+                            showSheet(dlg);
+                        } catch (Exception ignoredH7) {}
                     }
                 } catch (Exception ignoredH1) {}
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                // Renderer mati (RAM habis dsb) = halaman jadi BLANK permanen tanpa pesan,
+                // Gallery (native) tetap jalan sehingga user baru sadar saat balik ke web.
+                // Jangan diam: buang view mati, ganti baru di URL terakhir.
+                try {
+                    String last = START_URL;
+                    try {
+                        String u = view.getUrl();
+                        if (u != null && !u.isEmpty() && !u.startsWith("about:")) last = u;
+                    } catch (Exception ignoredR0) {}
+                    final String fLast = last;
+                    try { webContainer.removeView(view); } catch (Exception ignoredR1) {}
+                    try {
+                        int idx = webStack.indexOf(view);
+                        if (idx >= 0) {
+                            webStack.remove(idx);
+                            if (currentWebIdx >= webStack.size()) currentWebIdx = webStack.size() - 1;
+                            if (currentWebIdx < 0 && !webStack.isEmpty()) currentWebIdx = 0;
+                        }
+                    } catch (Exception ignoredR2) {}
+                    try { view.destroy(); } catch (Exception ignoredR3) {}
+                    try {
+                        android.widget.Toast.makeText(MainActivity.this,
+                                "WebView mati (RAM) — memuat ulang halaman", android.widget.Toast.LENGTH_SHORT).show();
+                    } catch (Exception ignoredR4) {}
+                    try {
+                        if (currentWebView() == null) makeWebView(fLast);
+                        else {
+                            WebView cur2 = currentWebView();
+                            try { cur2.setVisibility(View.VISIBLE); } catch (Exception ignoredR5) {}
+                            try { if (!inGallery) cur2.onResume(); } catch (Exception ignoredR6) {}
+                            try { cur2.loadUrl(fLast); } catch (Exception ignoredR7) {}
+                        }
+                    } catch (Exception ignoredR8) {}
+                } catch (Exception ignoredR9) {}
+                return true; // kami tangani sendiri: jangan hancurkan aplikasi
             }
 
             @Override
@@ -577,6 +661,12 @@ public class MainActivity extends AppCompatActivity {
                                 try { v.destroy(); } catch (Exception ignored18) {}
                             }
                         }
+
+                        @Override
+                        public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail detail) {
+                            try { v.destroy(); } catch (Exception ignoredRP) {}
+                            return true;
+                        }
                     });
                     android.webkit.WebView.WebViewTransport transport =
                             (android.webkit.WebView.WebViewTransport) resultMsg.obj;
@@ -727,6 +817,11 @@ public class MainActivity extends AppCompatActivity {
 
     private void showGallery() {
         if (!hasDrawers()) {
+            // JANGAN diam: tombol Gallery tampak aktif tapi tak terjadi apa-apa = "nyangkut".
+            try {
+                android.widget.Toast.makeText(MainActivity.this,
+                        "Galeri kosong — unduh komik dulu dari browser", android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Exception ignoredGE) {}
             refreshGalleryButton();
             return;
         }
@@ -833,6 +928,11 @@ public class MainActivity extends AppCompatActivity {
                 try {
                     for (WebView wv : webStack) {
                         try { if (wv != null) wv.resumeTimers(); } catch (Exception ignoredP4) {}
+                        // pasangan onPause() saat buka: bangunkan lagi yg seharusnya hidup,
+                        // yg di galeri tetap jeda (diurus showBrowser/showGallery).
+                        try {
+                            if (wv != null && wv == currentWebView() && !inGallery) wv.onResume();
+                        } catch (Exception ignoredP6) {}
                     }
                 } catch (Exception ignoredP5) {}
             });
